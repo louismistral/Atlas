@@ -6,9 +6,8 @@ import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";
 import { createDesktopRecord, knownCliSessionIds } from "./desktopRecords.ts";
 import { isSkippedHead } from "./t3Born.ts";
-import { atlasImportSettled, atlasRefreshEventIds } from "./importTweaks.ts";
+import { atlasImportSettled } from "./importTweaks.ts";
 import { isLiveHome, pickProjectFolders } from "./projectFolders.ts";
-import { EventId } from "@t3tools/contracts";
 
 it("écarte les sessions nées dans T3 et celles des scripts, garde le Desktop et le terminal", () => {
   expect(isSkippedHead('{"type":"user","entrypoint":"t3-code"}')).toBe(true);
@@ -93,16 +92,11 @@ it("range en Settled seulement ce qui est inactif depuis plus de 24 h", () => {
   expect(atlasImportSettled("2026-11-12T08:00:00Z", now)).toBe(true);
 });
 
-it("réécrit une session avec de nouveaux identifiants d'évènement", () => {
-  const [event] = atlasRefreshEventIds([{ id: EventId.make("a"), n: 1 }], "42");
-  expect(event).toEqual({ id: "a:atlas-refresh:42", n: 1 });
-});
-
 it("l'import garde les réglages A8 (récentes actives, mise à jour, projets ajoutés)", () => {
   const read = (p: string) => NodeFS.readFileSync(new URL(p, import.meta.url), "utf8");
   const importer = read("../../project/AgentSessionImporter.ts");
   expect(importer).toContain("atlasImportSettled(");
-  expect(importer).toContain("atlasRefreshEventIds(");
+  expect(importer).toContain("A8 : continuée ailleurs → revient dans la liste active");
   expect(read("./sessionSync.ts")).toContain("yield* addProjectFolders;");
 });
 
