@@ -1,4 +1,5 @@
 export * from "./baseSchemas.ts";
+export * from "./canonicalDigest.ts";
 export * from "./assistantCitations.ts";
 export * from "./composerContext.ts";
 export * from "./composerContextClipboard.ts";
@@ -79,5 +80,7 @@ export * from "./agentFeedback.ts";
 export * from "./secretReference.ts";
 export * from "./settingsSecretValue.ts";
 export * from "./clientRpcPermissions.ts";
+
+export * from "./readAloud.ts";
 export * from "./atlas/turnTokens.ts"; // [Atlas] A4 : jetons du tour pour la barre du cache
 export * from "./atlas/cacheMode.ts"; // [Atlas] A24 : compacter / rien / garder chaud, par session
