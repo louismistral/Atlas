@@ -35,7 +35,8 @@ if [ -n "$tests" ]; then "$vp" test run $tests || ko "tests Atlas"; fi
 if [ "${1:-}" != "--rapide" ]; then
   # Sorties gardées dans .git pour lire la cause d'un échec.
   journal=$(git rev-parse --absolute-git-dir)
-  "$vp" run typecheck >"$journal/atlas-typecheck.log" 2>&1 || ko "typecheck (journal : $journal/atlas-typecheck.log)"
+  # Depuis T3 0.1.16, les types passent par `vp run check` (format, lint, types, diagnostics Effect).
+  "$vp" run check >"$journal/atlas-typecheck.log" 2>&1 || ko "types (journal : $journal/atlas-typecheck.log)"
   "$vp" run build:desktop >"$journal/atlas-build-verif.log" 2>&1 || ko "compilation (journal : $journal/atlas-build-verif.log)"
 fi
 
