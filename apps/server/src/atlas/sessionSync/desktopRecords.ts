@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - écrit les fiches de session du Desktop.
+// oxlint-disable effecttsgo/node-builtin-import -- écrit les fiches de session du Desktop.
 // [Atlas] A8 : donne une fiche Desktop à une session Claude née dans T3, pour que le Desktop la liste.
 // Format relevé sur le Desktop (nov. 2026) : %APPDATA%\Claude\claude-code-sessions\<compte>\<org>\local_<id>.json.
 // Repris de l'ancien Atlas (src/main/desktop.ts, createRecord) : modèle = la fiche la plus récente du compte,

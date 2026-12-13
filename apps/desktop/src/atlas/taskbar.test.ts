@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - lit les fichiers source de T3.
+// oxlint-disable effecttsgo/node-builtin-import -- lit les fichiers source de T3.
 // [Atlas] A21 : épingler la fenêtre doit épingler le lanceur ATLAS T3, pas electron.exe.
 import * as NodeFS from "node:fs";
 import { expect, it } from "vite-plus/test";

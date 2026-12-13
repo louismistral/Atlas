@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - lit le fichier source de T3.
+// oxlint-disable effecttsgo/node-builtin-import -- lit le fichier source de T3.
 // [Atlas] A20 : échoue si une mise à jour de T3 fait disparaître le nom ATLAS de la barre.
 import * as NodeFS from "node:fs";
 import { expect, it } from "vite-plus/test";

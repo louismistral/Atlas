@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - lit les fichiers source de T3.
+// oxlint-disable effecttsgo/node-builtin-import -- lit les fichiers source de T3.
 // [Atlas] A26 : lettres des menus clic droit.
 import * as NodeFS from "node:fs";
 import { expect, it } from "vite-plus/test";

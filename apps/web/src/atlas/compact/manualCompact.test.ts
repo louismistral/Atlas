@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - lit le fichier source de T3.
+// oxlint-disable effecttsgo/node-builtin-import -- lit le fichier source de T3.
 // [Atlas] A31 : échoue si une mise à jour de T3 fait revenir le bouton Compact / Keep de la saisie.
 import * as NodeFS from "node:fs";
 import { expect, it } from "vite-plus/test";

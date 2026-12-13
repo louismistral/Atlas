@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - lit les fichiers source de T3.
+// oxlint-disable effecttsgo/node-builtin-import -- lit les fichiers source de T3.
 // [Atlas] A28 : Ctrl+1 à 5 règlent l'effort.
 import * as NodeFS from "node:fs";
 import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - lit les fichiers source de T3.
+// oxlint-disable effecttsgo/node-builtin-import -- lit les fichiers source de T3.
 // [Atlas] A24 : bouton du cache à 3 états, choix gardé par session.
 import * as NodeFS from "node:fs";
 import {

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - lit les fichiers source de T3.
+// oxlint-disable effecttsgo/node-builtin-import -- lit les fichiers source de T3.
 // [Atlas] A16 : protège la barre regroupée (sections, état, raccordements dans T3).
 import * as NodeFS from "node:fs";
 import { describe, expect, it } from "vite-plus/test";

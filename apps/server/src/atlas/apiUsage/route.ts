@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - dossier des relevés de quota.
+// oxlint-disable effecttsgo/node-builtin-import -- dossier des relevés de quota.
 // [Atlas] A32 : GET /api/atlas/api-usage, lu par le panneau des quotas d'API en bas à droite.
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

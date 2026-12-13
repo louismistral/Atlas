@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - lit les relevés de quota écrits par les scripts de Louis.
+// oxlint-disable effecttsgo/node-builtin-import -- lit les relevés de quota écrits par les scripts de Louis.
 // [Atlas] A32 : quotas d'API externes (Etsy Redline, Etsy File Drawer). Chaque client écrit un fichier
 // `~/.claude/atlas/api-usage/<nom>.json` après chaque réponse : { label, limit, remaining, perSecond?, updatedAt }.
 import * as NodeFSP from "node:fs/promises";

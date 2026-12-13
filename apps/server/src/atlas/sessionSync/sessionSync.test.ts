@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - fichiers temporaires et sources de T3.
+// oxlint-disable effecttsgo/node-builtin-import -- fichiers temporaires et sources de T3.
 // [Atlas] A8 : protège le partage des sessions (filtre de l'import, fiches Desktop, raccordements).
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -32,13 +32,18 @@ it("crée une fiche Desktop d'après la plus récente du compte, sans toucher au
     sessionsRoot: root,
     accountUuid: "acct",
     cliSessionId: "new",
-    cwd: "C:\p",
+    cwd: "C:\\p",
     title: "Titre",
     createdAt: 1,
     now: 2,
   });
   const record = JSON.parse(NodeFS.readFileSync(file!, "utf8"));
-  expect(record).toMatchObject({ cliSessionId: "new", cwd: "C:\p", title: "Titre", model: "opus" });
+  expect(record).toMatchObject({
+    cliSessionId: "new",
+    cwd: "C:\\p",
+    title: "Titre",
+    model: "opus",
+  });
   expect(record.isStarred).toBeUndefined();
   expect(record.gitAnchors).toBeUndefined();
   expect(JSON.parse(NodeFS.readFileSync(model, "utf8")).cliSessionId).toBe("old");

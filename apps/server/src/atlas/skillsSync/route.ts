@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - chemins des skills claude.ai et des zips.
+// oxlint-disable effecttsgo/node-builtin-import -- chemins des skills claude.ai et des zips.
 // [Atlas] A25 : GET /api/atlas/skills-sync, lu par le panneau des détails de session.
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";

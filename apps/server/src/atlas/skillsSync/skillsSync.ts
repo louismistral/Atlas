@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - lit les skills claude.ai locaux et les zips à importer.
+// oxlint-disable effecttsgo/node-builtin-import -- lit les skills claude.ai locaux et les zips à importer.
 // [Atlas] A25 : état de synchronisation des skills claude.ai, à la place de la vérification manuelle
 // de chaque début de session (règles du CLAUDE.md de Louis, section « Synchronisation des skills »).
 import * as NodeFS from "node:fs";

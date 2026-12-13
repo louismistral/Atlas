@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - lit le début des transcriptions sur le disque.
+// oxlint-disable effecttsgo/node-builtin-import -- lit le début des transcriptions sur le disque.
 // [Atlas] A8 : l'import de T3 ne regarde que les dossiers qui sont déjà des projets. On ajoute en
 // projet chaque dossier où Louis a eu une session humaine (Desktop, app Codex, terminal) ces 30 jours.
 // Un dossier ajouté une fois est noté : si Louis supprime le projet, il ne revient pas.

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - lit les transcriptions et la correspondance des comptes.
+// oxlint-disable effecttsgo/node-builtin-import -- lit les transcriptions et la correspondance des comptes.
 // [Atlas] A8 : sessions partagées avec le Desktop et l'app ChatGPT/Codex, sans les états.
 // Toutes les 3 minutes :
 //  0. chaque dossier d'une session humaine récente devient un projet T3 (voir projectFolders.ts) ;
