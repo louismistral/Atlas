@@ -264,7 +264,7 @@ describe("thread navigation helpers", () => {
         platform: "MacIntel",
         context: { isDesktop: true },
       }),
-      "composer.effort.1",
+      "composer.effort.1", // [Atlas] A28 : mod+1 à 5 règlent l'effort
     );
     assert.isFalse(
       shouldShowThreadJumpHintsForModifiers(
@@ -310,7 +310,7 @@ describe("model picker navigation helpers", () => {
         platform: "MacIntel",
         context: { isDesktop: true, modelPickerOpen: false },
       }),
-      "composer.effort.3",
+      "composer.effort.3", // [Atlas] A28 : mod+1 à 5 règlent l'effort
     );
   });
 });

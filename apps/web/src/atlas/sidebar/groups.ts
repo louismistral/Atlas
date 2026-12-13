@@ -1,6 +1,6 @@
 // [Atlas] A16 : regroupement de la barre (aucun, projet, état), repris de la barre d'Atlas.
 // Logique pure : Sidebar.tsx fournit les fils déjà triés en sections par T3 et rend le résultat.
-import type { SidebarThreadStatus } from "../../components/Sidebar.logic";
+import type { ThreadListStatus } from "@t3tools/client-runtime/state/thread-status";
 
 // "t3" garde la barre d'origine de T3 : un retour sûr si une mise à jour casse la nôtre.
 export const ATLAS_GROUP_BY = ["none", "project", "state", "t3"] as const;
@@ -44,7 +44,7 @@ const ATLAS_STATE_LABELS: Record<AtlasThreadState, string> = {
 
 export function atlasThreadState(input: {
   shelf: "snoozed" | "settled" | null;
-  status: SidebarThreadStatus;
+  status: ThreadListStatus;
   unread: boolean;
   // Au repos mais cache encore chaud : à reprendre avant qu'il refroidisse.
   cacheWarm?: boolean;

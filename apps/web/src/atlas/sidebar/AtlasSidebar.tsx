@@ -7,9 +7,11 @@ import { LayersIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import {
-  groupSidebarThreadsByProject,
   hasUnseenCompletion,
-  resolveSidebarThreadStatus,
+  resolveThreadListStatus,
+} from "@t3tools/client-runtime/state/thread-status";
+import {
+  groupSidebarThreadsByProject,
   resolveThreadLastVisitedAt,
 } from "../../components/Sidebar.logic";
 import { SidebarHeaderIconButton } from "../../components/sidebar/SidebarThreadHeader";
@@ -101,7 +103,7 @@ export function useAtlasSidebar(input: {
             const key = keyOf(thread);
             return atlasThreadState({
               shelf: settledKeys.has(key) ? "settled" : snoozedKeys.has(key) ? "snoozed" : null,
-              status: resolveSidebarThreadStatus(thread),
+              status: resolveThreadListStatus(thread),
               cacheWarm: atlasThreadCacheLeftMs(thread, now) > 0,
               unread: hasUnseenCompletion({
                 ...thread,
