@@ -47,6 +47,7 @@ ATLAS T3 tourne depuis le checkout principal (ses `node_modules`, ses fichiers c
 6. **Bascule, avec Louis** : il ferme ATLAS T3 quand aucune session ne travaille (la session de mise à jour s'arrête aussi et reprend après), puis relance le raccourci. Le lanceur copie les fichiers de `~/.t3/userdata` dans `~/.t3/atlas-avant-maj/` (base des sessions comprise, que la nouvelle version convertit), réinstalle les dépendances si `pnpm-lock.yaml` a changé, compile. Contrôle à l'écran avec Louis : une fonction visible par ligne « en place » du registre (colonne « Comment vérifier »).
 
 - Rythme : une tâche planifiée d'ATLAS T3 prépare la mise à jour toutes les deux semaines (étapes 1 à 4) et prévient Louis ; l'intégration et la bascule attendent son « go ».
+- **T3 officiel pour comparer** : le T3 installé (`%LOCALAPPDATA%\Programs\t3code`) partage sinon `~/.t3/userdata` et le profil Electron d'ATLAS T3 (base convertie s'il est plus récent, tâches planifiées lancées deux fois, une seule app ouverte). Il ne s'ouvre que par `atlas/Lancer T3 officiel.ps1` (raccourci « T3 officiel (comparaison) »), sur `~/.t3-officiel` ; le lanceur retire les raccourcis « T3 Code (Beta) » que l'installeur remet. À chaque mise à jour, l'installer à la même version (`gh release download <tag> -R pingdotgg/t3code -p "T3-Code-*-x64.exe"`, puis `/S`).
 - Gros conflit dû à une réindentation de T3 : reprendre son fichier (`git checkout --theirs`) et y remettre nos ajouts un par un, lus dans `git diff <version T3 précédente> HEAD -- <fichier>`.
 
 ## Revenir en arrière
