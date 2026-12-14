@@ -17,9 +17,10 @@ const COMPOSER_SHORTCUT_KEYS = [
   "composer.previousWorktree",
 ] as const satisfies readonly KeybindingCommand[];
 
-export const COMPOSER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set(
-  COMPOSER_SHORTCUT_KEYS,
-);
+export const COMPOSER_SHORTCUT_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+  ...COMPOSER_SHORTCUT_KEYS,
+  ...ATLAS_EFFORT_KEYBINDING_COMMANDS, // [Atlas] A28 : sinon T3 ne les laisse pas atteindre le composer
+]);
 
 const openControl =
   (composerRef: ComposerHandleRef, control: Parameters<ChatComposerHandle["openControl"]>[0]) =>
