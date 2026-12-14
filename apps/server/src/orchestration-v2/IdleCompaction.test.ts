@@ -424,7 +424,7 @@ describe("IdleCompactionService", () => {
 
   it.effect.each([
     { label: "after the cache expires", nextRunInMs: 2 * 60 * MINUTE_MS, dispatches: 1 },
-    { label: "while the cache is warm", nextRunInMs: 30 * MINUTE_MS, dispatches: 0 },
+    // [Atlas] A24 : « pendant le cache chaud » et « nouvelle session » attendent la fin du cache (mode compacter)
     {
       label: "after expiry, but its checkpoint is still capturing",
       nextRunInMs: 2 * 60 * MINUTE_MS,
@@ -437,12 +437,6 @@ describe("IdleCompactionService", () => {
       capturing: true,
       captured: true,
       dispatches: 1,
-    },
-    {
-      label: "in a fresh session",
-      nextRunInMs: 2 * 60 * MINUTE_MS,
-      threadMode: "fresh_session",
-      dispatches: 0,
     },
   ] as const)("compacts a scheduled run at once when its next run is $label", (test) =>
     Effect.gen(function* () {
@@ -516,7 +510,7 @@ describe("IdleCompactionService", () => {
               schedule: { type: "interval", everyMs: test.nextRunInMs },
               projectId: data.thread.projectId,
               threadId,
-              threadMode: "threadMode" in test ? test.threadMode : "continue",
+              threadMode: "continue", // [Atlas] A24 : le cas « nouvelle session » est retiré
               workspaceStrategy: { type: "root" },
               modelSelection,
               runtimeMode: "full-access",
