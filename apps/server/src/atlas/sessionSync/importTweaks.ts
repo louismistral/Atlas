@@ -8,3 +8,16 @@ export function atlasImportSettled(updatedAt: string, nowMs: number): boolean {
   const at = Date.parse(updatedAt);
   return Number.isNaN(at) || nowMs - at > RECENT_MS;
 }
+
+/**
+ * Heure du dernier message s'il est postérieur à `sinceMs` (rangement ou dernière activité connue),
+ * sinon null. Une transcription relue sans nouveau message (date du fichier touchée, lecture de T3
+ * changée par une mise à jour) ne doit pas ressortir une session rangée.
+ */
+export function atlasContinuedAt(
+  messages: ReadonlyArray<{ readonly createdAt: string }>,
+  sinceMs: number,
+): string | null {
+  const last = messages.at(-1)?.createdAt;
+  return last !== undefined && Date.parse(last) > sinceMs ? last : null;
+}

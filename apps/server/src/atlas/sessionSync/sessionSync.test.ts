@@ -6,7 +6,7 @@ import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";
 import { createDesktopRecord, knownCliSessionIds } from "./desktopRecords.ts";
 import { isSkippedHead } from "./t3Born.ts";
-import { atlasImportSettled } from "./importTweaks.ts";
+import { atlasContinuedAt, atlasImportSettled } from "./importTweaks.ts";
 import { isLiveHome, pickProjectFolders } from "./projectFolders.ts";
 
 it("écarte les sessions nées dans T3 et celles des scripts, garde le Desktop et le terminal", () => {
@@ -97,11 +97,22 @@ it("range en Settled seulement ce qui est inactif depuis plus de 24 h", () => {
   expect(atlasImportSettled("2026-11-12T08:00:00Z", now)).toBe(true);
 });
 
+it("ne ressort une session rangée que pour un message postérieur au rangement", () => {
+  const settledAt = Date.parse("2026-11-20T10:00:00Z");
+  const old = [{ createdAt: "2026-11-11T21:57:13Z" }];
+  expect(atlasContinuedAt(old, settledAt)).toBeNull();
+  expect(atlasContinuedAt([], settledAt)).toBeNull();
+  expect(atlasContinuedAt([...old, { createdAt: "2026-12-01T09:00:00Z" }], settledAt)).toBe(
+    "2026-12-01T09:00:00Z",
+  );
+});
+
 it("l'import garde les réglages A8 (récentes actives, mise à jour, projets ajoutés)", () => {
   const read = (p: string) => NodeFS.readFileSync(new URL(p, import.meta.url), "utf8");
   const importer = read("../../project/AgentSessionImporter.ts");
   expect(importer).toContain("atlasImportSettled(");
   expect(importer).toContain("A8 : continuée ailleurs → revient dans la liste active");
+  expect(importer).toContain("atlasContinuedAt(");
   expect(read("./sessionSync.ts")).toContain("yield* addProjectFolders;");
 });
 

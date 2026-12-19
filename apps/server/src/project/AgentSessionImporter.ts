@@ -42,7 +42,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 import * as ProjectService from "./ProjectService.ts";
 import { atlasSkipsTranscript } from "../atlas/sessionSync/t3Born.ts"; // [Atlas] A8
-import { atlasImportSettled } from "../atlas/sessionSync/importTweaks.ts"; // [Atlas] A8
+import { atlasContinuedAt, atlasImportSettled } from "../atlas/sessionSync/importTweaks.ts"; // [Atlas] A8
 
 const isProjectionStoreThreadNotFoundError = Schema.is(
   ProjectionStore.ProjectionStoreThreadNotFoundError,
@@ -326,6 +326,13 @@ const make = Effect.gen(function* () {
                   return holdsAll ? null : false;
                 }
                 if (stored.length > thread.messages.length) return false;
+                // [Atlas] A8 : seul un message postérieur au rangement ressort la session
+                const continuedAt = atlasContinuedAt(
+                  thread.messages,
+                  DateTime.toEpochMillis(
+                    existing.value.thread.settledAt ?? existing.value.thread.updatedAt,
+                  ),
+                );
                 const events = [
                   ...(thread.omittedMessageCount > 0
                     ? [
@@ -338,20 +345,24 @@ const make = Effect.gen(function* () {
                     : []),
                   ...changed,
                   // [Atlas] A8 : continuée ailleurs → revient dans la liste active, à l'heure de son dernier message
-                  {
-                    id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${threadId}:unsettled`),
-                    type: "thread.unsettled" as const,
-                    threadId,
-                    providerInstanceId: thread.providerInstanceId,
-                    occurredAt: yield* DateTime.now,
-                    payload: {
-                      ...existing.value.thread,
-                      updatedAt: dateTime(thread.updatedAt),
-                      settledOverride: null,
-                      settledAt: null,
-                      unsettledAt: yield* DateTime.now,
-                    },
-                  },
+                  ...(continuedAt === null
+                    ? []
+                    : [
+                        {
+                          id: EventId.make(`${IMPORT_EVENT_PREFIX}:thread:${threadId}:unsettled`),
+                          type: "thread.unsettled" as const,
+                          threadId,
+                          providerInstanceId: thread.providerInstanceId,
+                          occurredAt: yield* DateTime.now,
+                          payload: {
+                            ...existing.value.thread,
+                            updatedAt: dateTime(continuedAt),
+                            settledOverride: null,
+                            settledAt: null,
+                            unsettledAt: yield* DateTime.now,
+                          },
+                        },
+                      ]),
                 ];
                 // Import event ids name a message slot, and a slot's later revisions need their own.
                 yield* eventSink.write({
