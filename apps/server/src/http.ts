@@ -548,7 +548,7 @@ function resolveDevRedirectUrl(devUrl: URL, requestUrl: URL): string {
   return redirectUrl.toString();
 }
 
-// [Atlas] A25 : exporté pour la route de synchronisation des skills
+// [Atlas] A32 : exporté pour la route des quotas d'API
 export const authenticateRawRouteWithScope =
   /* Request instrumentation already owns the span; keep this helper in that context. */
   Effect.fnUntraced(function* (
