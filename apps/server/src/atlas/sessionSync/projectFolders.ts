@@ -13,7 +13,7 @@ const CWD = /"cwd":"((?:[^"\\]|\\.)*)"/;
 
 const key = (path: string) => NodePath.resolve(path).toLowerCase();
 
-/** Seule l'ATLAS T3 de Louis (~/.t3) synchronise : une version de test a ses propres données mais écrirait dans les fichiers partagés. */
+/** Seul l'Atlas de Louis (~/.t3) synchronise : une version de test a ses propres données mais écrirait dans les fichiers partagés. */
 export const isLiveHome = (baseDir: string, home: string) =>
   key(baseDir) === key(NodePath.join(home, ".t3"));
 

@@ -1,4 +1,4 @@
-﻿# [Atlas] Lanceur d'ATLAS T3 (raccourci du Bureau « ATLAS T3 »). Voir ATLAS.md.
+﻿# [Atlas] Lanceur d'Atlas (raccourci du Bureau « Atlas »). Voir ATLAS.md.
 # Ouvre l'app de bureau sans fenêtre noire. Recompile seulement si le code a changé depuis la dernière
 # compilation réussie (empreinte : commit + modifications + fichiers nouveaux).
 # shortcut: empreinte git seulement, un fichier ignoré par git qui change ne déclenche pas de compilation.
@@ -17,10 +17,10 @@ $old = if (Test-Path $stamp) { Get-Content $stamp -Raw } else { '' }
 
 if ($old.Trim() -ne $key) {
   Add-Type -AssemblyName PresentationFramework
-  # [Atlas] A0 : ne rien installer ni compiler sous une ATLAS T3 ouverte (fichiers verrouillés, app ouverte cassée)
+  # [Atlas] A0 : ne rien installer ni compiler sous un Atlas ouvert (fichiers verrouillés, app ouverte cassée)
   $root = (Get-Location).Path
   if (Get-Process electron -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$root\*" }) {
-    [System.Windows.MessageBox]::Show("ATLAS T3 a changé et doit être recompilé : le fermer, puis relancer le raccourci.", 'ATLAS T3') | Out-Null
+    [System.Windows.MessageBox]::Show("Atlas a changé et doit être recompilé : le fermer, puis relancer le raccourci.", 'Atlas') | Out-Null
     exit 1
   }
   # [Atlas] A0 : nouvelle version de T3 → copie des fichiers de userdata (base des sessions comprise) avant que
@@ -47,7 +47,7 @@ if ($old.Trim() -ne $key) {
   if ($oldLock -ne $lockKey) {
     cmd /c "`"$vp`" i >> `"$log`" 2>&1"
     if ($LASTEXITCODE -ne 0) {
-      [System.Windows.MessageBox]::Show("L'installation des dépendances d'ATLAS T3 a échoué.`nJournal : $log", 'ATLAS T3') | Out-Null
+      [System.Windows.MessageBox]::Show("L'installation des dépendances d'Atlas a échoué.`nJournal : $log", 'Atlas') | Out-Null
       Start-Process notepad $log
       exit 1
     }
@@ -56,7 +56,7 @@ if ($old.Trim() -ne $key) {
   }
   cmd /c "`"$vp`" run build:desktop >> `"$log`" 2>&1"
   if ($LASTEXITCODE -ne 0) {
-    [System.Windows.MessageBox]::Show("La compilation d'ATLAS T3 a échoué.`nJournal : $log", 'ATLAS T3') | Out-Null
+    [System.Windows.MessageBox]::Show("La compilation d'Atlas a échoué.`nJournal : $log", 'Atlas') | Out-Null
     Start-Process notepad $log
     exit 1
   }
@@ -64,8 +64,8 @@ if ($old.Trim() -ne $key) {
   Set-Content $baseStamp $base -NoNewline
 }
 
-# [Atlas] A21 : identifiant propre à ATLAS T3 ; la barre des tâches prend l'icône du raccourci du menu Démarrer qui le porte
-$env:T3CODE_DESKTOP_APP_USER_MODEL_ID = 'louismistral.atlas-t3'
+# [Atlas] A21 : identifiant propre à Atlas ; la barre des tâches prend l'icône du raccourci du menu Démarrer qui le porte
+$env:T3CODE_DESKTOP_APP_USER_MODEL_ID = 'louismistral.atlas'
 # [Atlas] A21 : la fenêtre dit à Windows de relancer ce script quand on l'épingle (sinon il épingle electron.exe)
-$env:ATLAS_T3_LANCEUR = $PSCommandPath
+$env:ATLAS_LANCEUR = $PSCommandPath
 & $vp run start:desktop

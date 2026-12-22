@@ -196,16 +196,18 @@ function SidebarBrand({ onBackdrop }: { onBackdrop: boolean }) {
 function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
   return (
     <span className="inline-flex min-w-0 items-baseline gap-1 text-sm font-medium tracking-tight">
-      {/* [Atlas] A20 : nom ATLAS en haut à gauche, pour distinguer le fork de T3 */}
-      <span data-atlas="A20">ATLAS</span>
-      <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />
+      {/* [Atlas] A20 : nom Atlas en haut à gauche, pour distinguer le fork de T3 */}
+      {/* oxlint-disable-next-line t3code/no-untranslated-copy -- nom de produit */}
+      <span data-atlas="A20">Atlas</span>
+      {/* oxlint-disable-next-line no-constant-binary-expression -- logo T3 désactivé */}
+      {false && <T3Wordmark aria-label="T3" className="h-[1cap] w-auto shrink-0" />}
       <span
         className={cn(
           "truncate [text-box:trim-both_cap_alphabetic] supports-[text-box:trim-both_cap_alphabetic]:py-1",
           onBackdrop ? "text-white/70" : "text-muted-foreground",
         )}
       >
-        {/* [Atlas] A20 : « Code » désactivé, le nom affiché est ATLAS T3 */}
+        {/* [Atlas] A20 : « T3 » et « Code » désactivés, le nom affiché est Atlas */}
         {/* oxlint-disable-next-line t3code/no-untranslated-copy, no-constant-binary-expression -- product wordmark, désactivé */}
         {false && "Code"}
       </span>

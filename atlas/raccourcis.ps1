@@ -1,11 +1,11 @@
-﻿# [Atlas] A21 : crée les raccourcis « ATLAS T3 » (Bureau et menu Démarrer) avec l'icône marbre.
-# Celui du menu Démarrer porte l'identifiant d'app d'ATLAS T3 : Windows y prend l'icône de la barre des tâches.
+﻿# [Atlas] A21 : crée les raccourcis « Atlas » (Bureau et menu Démarrer) avec l'icône marbre.
+# Celui du menu Démarrer porte l'identifiant d'app d'Atlas : Windows y prend l'icône de la barre des tâches.
 # Relancer après un déplacement du dossier : powershell -ExecutionPolicy Bypass -File atlas\raccourcis.ps1
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-$aumid = 'louismistral.atlas-t3' # même valeur que dans « Lancer ATLAS T3.ps1 »
-$icon = Join-Path $PSScriptRoot 'icone\atlas-t3.ico'
-$launcher = Join-Path $PSScriptRoot 'Lancer ATLAS T3.ps1'
+$aumid = 'louismistral.atlas' # même valeur que dans « Lancer Atlas.ps1 »
+$icon = Join-Path $PSScriptRoot 'icone\atlas.ico'
+$launcher = Join-Path $PSScriptRoot 'Lancer Atlas.ps1'
 
 Add-Type -TypeDefinition @'
 using System;
@@ -55,7 +55,7 @@ $places = @(
   (Join-Path ([Environment]::GetFolderPath('StartMenu')) 'Programs')
 )
 foreach ($dir in $places) {
-  $path = Join-Path $dir 'ATLAS T3.lnk'
+  $path = Join-Path $dir 'Atlas.lnk'
   $lnk = $shell.CreateShortcut($path)
   $lnk.TargetPath = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
   $lnk.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$launcher`""

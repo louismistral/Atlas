@@ -116,7 +116,7 @@ it("l'import garde les réglages A8 (récentes actives, mise à jour, projets aj
   expect(read("./sessionSync.ts")).toContain("yield* addProjectFolders;");
 });
 
-it("ne synchronise que depuis l'ATLAS T3 de Louis, jamais depuis une version de test", () => {
+it("ne synchronise que depuis l'Atlas de Louis, jamais depuis une version de test", () => {
   expect(isLiveHome("C:/Users/lloui/.t3", "C:/Users/lloui")).toBe(true);
   expect(isLiveHome("c:/users/lloui/.t3/", "C:/Users/lloui")).toBe(true);
   expect(isLiveHome("C:/Users/lloui/.t3/worktrees/atlas/maj-t3/.t3", "C:/Users/lloui")).toBe(false);

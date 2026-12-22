@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # [Atlas] A0 : fait entrer une version publiée de T3 Code dans main (fusion, jamais de réécriture). Voir ATLAS.md.
-# Tout se passe dans un worktree à part (~/.t3/worktrees/atlas/maj-t3) : ATLAS T3 tourne depuis le checkout principal,
+# Tout se passe dans un worktree à part (~/.t3/worktrees/atlas/maj-t3) : Atlas tourne depuis le checkout principal,
 # on n'y installe ni n'y compile rien. Le lanceur copie la base, réinstalle et compile au prochain lancement.
 #   atlas/maj-depuis-t3.sh             fusionne la dernière version stable de T3 (tag vX.Y.Z) dans le worktree
 #   atlas/maj-depuis-t3.sh <ref>       une version précise ; plusieurs à la suite = relancer avec la suivante
@@ -11,7 +11,7 @@ set -euo pipefail
 principal=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
 wt="$HOME/.t3/worktrees/atlas/maj-t3"
 branche=atlas/maj-t3
-# Le vp installé (comme le lanceur) : dans une session lancée par ATLAS T3, le PATH donne celui du checkout principal, d'une autre version.
+# Le vp installé (comme le lanceur) : dans une session lancée par Atlas, le PATH donne celui du checkout principal, d'une autre version.
 vp=${VP:-$LOCALAPPDATA/vite-plus/bin/vp.exe}; [ -x "$vp" ] || vp=vp
 
 finir() {
@@ -40,7 +40,7 @@ integrer() {
   git pull -q --ff-only origin main
   git merge -q --ff-only "$branche" || { echo "main a bougé pendant la mise à jour : dans $wt, git merge main, bash atlas/verifier.sh, puis --integrer."; exit 1; }
   git push -q origin main
-  echo "main repose sur T3 $(cat atlas/base-t3.txt) et est poussé. Fermer ATLAS T3 puis le relancer : le lanceur copie la base, réinstalle et compile."
+  echo "main repose sur T3 $(cat atlas/base-t3.txt) et est poussé. Fermer Atlas puis le relancer : le lanceur copie la base, réinstalle et compile."
 }
 
 case "${1:-}" in --finir) finir; exit 0 ;; --integrer) integrer; exit 0 ;; esac

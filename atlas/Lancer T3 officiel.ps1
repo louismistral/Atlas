@@ -1,5 +1,5 @@
-# [Atlas] A0 : ouvre le T3 officiel installé, pour le comparer avec ATLAS T3, sur des données à part (~/.t3-officiel).
-# Lancé tel quel, il prendrait ~/.t3/userdata et le profil Electron d'ATLAS T3 : la même base de sessions
+# [Atlas] A0 : ouvre le T3 officiel installé, pour le comparer avec Atlas, sur des données à part (~/.t3-officiel).
+# Lancé tel quel, il prendrait ~/.t3/userdata et le profil Electron d'Atlas : la même base de sessions
 # (convertie s'il est plus récent), ses tâches planifiées lancées deux fois, et une seule des deux apps ouverte.
 $raccourcis = @([Environment]::GetFolderPath('Desktop'), (Join-Path ([Environment]::GetFolderPath('ApplicationData')) 'Microsoft\Windows\Start Menu\Programs'))
 $base = Join-Path $HOME '.t3-officiel'

@@ -4,7 +4,7 @@
 #   bash atlas/verifier.sh --rapide   marqueurs et tests Atlas seulement
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
-# Le vp installé (comme le lanceur) : dans une session lancée par ATLAS T3, le PATH donne celui du checkout principal, d'une autre version.
+# Le vp installé (comme le lanceur) : dans une session lancée par Atlas, le PATH donne celui du checkout principal, d'une autre version.
 vp=${VP:-$LOCALAPPDATA/vite-plus/bin/vp.exe}; [ -x "$vp" ] || vp=vp
 echec=0; ko() { echo "ÉCHEC : $*"; echec=1; }
 
