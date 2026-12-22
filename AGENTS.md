@@ -156,6 +156,6 @@ Read the matching doc before changing code in that area; code review enforces th
 - Security matters, but do not over-index on dev-mode or maintainer-only features. Read [SECURITY.md](SECURITY.md) before auditing or triaging reports.
 - If a rule here fights the task in front of you, say so loudly and get a human sign-off before breaking it.
 
-## Fork Atlas-T3
+## Fork Atlas
 
-[Atlas] A0 : ce dépôt est le fork personnel Atlas-T3 de Louis. Avant toute modification, lis et suis `ATLAS.md` (branches, où écrire le code, marqueurs, registre, mise à jour depuis T3).
+[Atlas] A0 : ce dépôt est le fork personnel de Louis, Atlas. Avant toute modification, lis et suis `ATLAS.md` (branches, où écrire le code, marqueurs, registre, mise à jour depuis T3).

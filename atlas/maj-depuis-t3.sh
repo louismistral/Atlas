@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # [Atlas] A0 : fait entrer une version publiée de T3 Code dans main (fusion, jamais de réécriture). Voir ATLAS.md.
-# Tout se passe dans un worktree à part (../atlas-t3-wt/maj-t3) : ATLAS T3 tourne depuis le checkout principal,
+# Tout se passe dans un worktree à part (~/.t3/worktrees/atlas/maj-t3) : ATLAS T3 tourne depuis le checkout principal,
 # on n'y installe ni n'y compile rien. Le lanceur copie la base, réinstalle et compile au prochain lancement.
 #   atlas/maj-depuis-t3.sh             fusionne la dernière version stable de T3 (tag vX.Y.Z) dans le worktree
 #   atlas/maj-depuis-t3.sh <ref>       une version précise ; plusieurs à la suite = relancer avec la suivante
@@ -9,7 +9,7 @@
 # Codes de sortie : 0 fait ou déjà à jour, 2 conflits à résoudre, 1 erreur.
 set -euo pipefail
 principal=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
-wt=$(cd "$principal/.." && pwd)/atlas-t3-wt/maj-t3
+wt="$HOME/.t3/worktrees/atlas/maj-t3"
 branche=atlas/maj-t3
 # Le vp installé (comme le lanceur) : dans une session lancée par ATLAS T3, le PATH donne celui du checkout principal, d'une autre version.
 vp=${VP:-$LOCALAPPDATA/vite-plus/bin/vp.exe}; [ -x "$vp" ] || vp=vp

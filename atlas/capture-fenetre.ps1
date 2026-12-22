@@ -1,4 +1,4 @@
-# [Atlas] A0 : capture d'une fenêtre d'ATLAS T3 (essai à part, contrôle après bascule). Ex. : -Filtre atlas-t3-wt ou -Filtre "Code - Atlas T3".
+# [Atlas] A0 : capture d'une fenêtre d'ATLAS T3 (essai à part, contrôle après bascule). Ex. : -Filtre "worktrees\atlas" ou -Filtre "00 - Repo - Atlas".
 # Capture la plus grande fenêtre visible (hors outils de développement) des electron.exe dont le chemin contient $Filtre.
 param([string]$Filtre, [string]$Sortie)
 Add-Type -AssemblyName System.Drawing
