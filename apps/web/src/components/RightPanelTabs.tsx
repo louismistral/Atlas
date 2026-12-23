@@ -1,4 +1,5 @@
 import { msg, T, useGT, useMessages } from "gt-react";
+import { ATLAS_GRAPH_SURFACE, atlasGraphSurfaceAction } from "../atlas/graph/surface"; // [Atlas] A35
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
   preloadPullRequestDetailPanel,
@@ -190,6 +191,8 @@ export interface RightPanelTabsProps {
   onAddDevice: () => void;
   /** Absent where subagents are not offered (e.g. non-thread pages). */
   onAddSubagents?: (() => void) | undefined;
+  /** [Atlas] A35 : absent hors d'une session. */
+  onAddGraph?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -384,6 +387,8 @@ function RightPanelEmptyState(props: {
   onAddDevice: () => void;
   /** Absent where subagents are not offered. */
   onAddSubagents?: (() => void) | undefined;
+  /** [Atlas] A35 : absent hors d'une session. */
+  onAddGraph?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
   browserAvailable: boolean;
@@ -488,6 +493,7 @@ function RightPanelEmptyState(props: {
           },
         ]
       : []),
+    ...atlasGraphSurfaceAction(props.onAddGraph, props.filesAvailable), // [Atlas] A35
   ] as const;
 
   type SurfaceAction = (typeof actions)[number];
@@ -694,6 +700,9 @@ function surfaceTitle(
       return resolve(msg("Thread"));
     case "workflow-run":
       return surface.title;
+    // [Atlas] A35
+    case "atlas-graph":
+      return ATLAS_GRAPH_SURFACE.label;
     case "linked-thread":
       return linkedThreadTitle(surface, resolve(msg`Thread on ${{ label: surface.label }}`));
     case "preview": {
@@ -765,6 +774,9 @@ function SurfaceIcon({
       return <FileDiff className="size-3 shrink-0" />;
     case "files":
       return <Files className="size-3 shrink-0" />;
+    // [Atlas] A35
+    case "atlas-graph":
+      return <ATLAS_GRAPH_SURFACE.icon className="size-3 shrink-0" />;
     case "file":
       return (
         <PierreEntryIcon
@@ -1454,6 +1466,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
           },
         ]
       : []),
+    ...atlasGraphSurfaceAction(props.onAddGraph, props.filesAvailable), // [Atlas] A35
   ] as const;
   const canAddSurface = addSurfaceActions.some((action) => action.available);
 
@@ -1994,6 +2007,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddPullRequests={props.onAddPullRequests}
             onAddDevice={props.onAddDevice}
             onAddSubagents={props.onAddSubagents}
+            onAddGraph={props.onAddGraph} // [Atlas] A35
             onAddSideChat={props.onAddSideChat}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}

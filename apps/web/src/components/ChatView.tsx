@@ -4774,6 +4774,8 @@ export default function ChatView(props: ChatViewProps) {
           onAddTerminal={addTerminalSurfaceStable}
           onAddDiff={addDiffSurfaceStable}
           onAddFiles={addFilesSurfaceStable}
+          // [Atlas] A35 : graphe des fichiers
+          onAddGraph={() => useRightPanelStore.getState().open(activeThreadRef, "atlas-graph")}
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}

@@ -263,6 +263,7 @@ import * as IdleCompactionService from "./orchestration-v2/IdleCompactionService
 import * as BackgroundCompactionService from "./orchestration-v2/BackgroundCompactionService.ts";
 import * as AtlasSessionSync from "./atlas/sessionSync/sessionSync.ts"; // [Atlas] A8
 import * as AtlasApiUsageRoute from "./atlas/apiUsage/route.ts"; // [Atlas] A32
+import * as AtlasGraphRoute from "./atlas/graph/route.ts"; // [Atlas] A35
 import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
@@ -964,6 +965,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerOtlpTracesProxyRoute,
     ServerHttp.layerDesktopReadinessProofRoute,
     AtlasApiUsageRoute.layer, // [Atlas] A32 : quotas d'API externes (Etsy)
+    AtlasGraphRoute.layer, // [Atlas] A35 : graphe des fichiers
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,

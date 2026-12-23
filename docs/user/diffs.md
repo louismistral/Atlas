@@ -22,6 +22,18 @@ Open files from agent file links, the file picker, or the Diff pane to read or e
 - Supports syntax-highlighted code/JSON, rendered and raw views for Markdown, HTML, CSV, and TSV, PDF previews, and ZIP browsing. Large files open automatically when the app and environment run on the same machine. If a remote file exceeds the preview download limit, select **Load anyway**.
 - Files outside the workspace open read-only.
 
+## File graph
+
+<!-- [Atlas] A35 : graphe des fichiers. -->
+
+See how far a project goes and edit its instructions. Open **Graph** in the right panel to show the thread's folder in the center, with its files and subfolders around it. The graph starts with instruction files (`.md`) only. Turn on work files, assets, code, or other files at the top.
+
+- **Folders**: Click to open or close one.
+- **Files**: Click to view or edit one next to the graph. Edits save to the real file.
+- **Other apps**: Double-click a work file, image, or document to open it in its Windows app. Scripts never run from the graph.
+
+The graph works on the computer that runs Atlas.
+
 ## Inline review comments
 
 Select lines in any diff or workspace file to leave a review comment. Comments attach to your composer as inline context chips so you can collect feedback across multiple files and send it to the agent in one message.

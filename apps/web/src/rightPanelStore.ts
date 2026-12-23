@@ -35,6 +35,7 @@ const RIGHT_PANEL_KINDS = [
   "thread",
   "linked-thread",
   "workflow-run",
+  "atlas-graph", // [Atlas] A35
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -124,7 +125,9 @@ export type RightPanelSurface =
       environmentId: string;
       runId: string;
       title: string;
-    };
+    }
+  // [Atlas] A35 : graphe des fichiers du dossier de la session
+  | { id: "atlas-graph"; kind: "atlas-graph" };
 
 export type ThreadSurface = { id: `thread:${string}`; kind: "thread"; threadId: ThreadId };
 
@@ -353,6 +356,9 @@ const singletonSurface = (
       return { id: "subagents", kind };
     case "device":
       return { id: "device", kind };
+    // [Atlas] A35
+    case "atlas-graph":
+      return { id: "atlas-graph", kind };
   }
 };
 
