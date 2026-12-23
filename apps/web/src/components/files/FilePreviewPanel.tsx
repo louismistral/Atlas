@@ -69,7 +69,6 @@ import {
   useRef,
   useState,
   type ComponentProps,
-  type ReactNode, // [Atlas] A35
   type RefObject,
 } from "react";
 
@@ -197,8 +196,8 @@ interface FilePreviewPanelProps {
   onPendingChange: (relativePath: string, pending: boolean) => void;
   selectedFilePending: boolean;
   workspaceMutationId: string | null;
-  /** [Atlas] A35 : boutons du graphe à la place de l'explorateur, quand le fichier est montré à côté de lui. */
-  explorerReplacement?: ReactNode;
+  /** [Atlas] A35 : pas de liste de fichiers à côté du fichier, le graphe en tient lieu. */
+  hideExplorer?: boolean;
 }
 
 const MermaidFilePreview = lazy(() =>
@@ -1501,7 +1500,7 @@ function FilePreviewPanelContent({
   onPendingChange,
   selectedFilePending,
   workspaceMutationId,
-  explorerReplacement, // [Atlas] A35
+  hideExplorer = false, // [Atlas] A35
 }: FilePreviewPanelProps) {
   const handlePendingChange = useStableCallback((path: string, pending: boolean) => {
     if (pending) useRightPanelStore.getState().keepFile(threadRef, path);
@@ -1597,7 +1596,7 @@ function FilePreviewPanelContent({
   const [documentActionsSlot, setDocumentActionsSlot] = useState<HTMLElement | null>(null);
   const showExplorer = shouldShowFileExplorer({
     relativePath: previewPath,
-    explorerOpen: explorerOpen && explorerReplacement === undefined, // [Atlas] A35
+    explorerOpen: explorerOpen && !hideExplorer, // [Atlas] A35
     attachmentOpen: attachment !== undefined,
   });
   const [renderMarkdownPreferred, setRenderMarkdownPreferred] = useLocalStorage(
@@ -1999,9 +1998,7 @@ function FilePreviewPanelContent({
           ) : null}
           {/* Document previews render their actions here instead of a second header row. */}
           <div ref={setDocumentActionsSlot} className="contents" />
-          {/* [Atlas] A35 */}
-          {explorerReplacement}
-          {explorerReplacement === undefined && !isHostFile && previewPath !== null ? (
+          {!hideExplorer /* [Atlas] A35 */ && !isHostFile && previewPath !== null ? (
             <FileSurfaceAction
               label={explorerOpen ? gt`Hide file explorer` : gt`Show file explorer`}
               pressed={explorerOpen}

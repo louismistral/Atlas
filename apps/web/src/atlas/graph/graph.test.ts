@@ -10,6 +10,7 @@ import {
   familyOf,
   type GraphView,
 } from "./graph";
+import { type GraphPane, setGraphFilters, updateGraphView, useGraphStore } from "./graphStore";
 
 const names = (count: number, extension: string) =>
   Array.from({ length: count }, (_, index) => `${index}${extension}`);
@@ -85,9 +86,34 @@ it("ne superpose jamais deux points, même très nombreux ou très inégaux", ()
   }
 });
 
-it("le panneau est branché", () => {
+it("chaque graphe a sa vue ; un nouveau part de la dernière vue de son dossier, puis n'en dépend plus", () => {
+  const [a, b, c] = ["a", "b", "c"].map((id) => ({ id, folder: "C:/x" })) as [
+    GraphPane,
+    GraphPane,
+    GraphPane,
+  ];
+  const families = ({ id, folder }: GraphPane) =>
+    useGraphStore.getState().views[`${id}:${folder}`]?.families;
+  updateGraphView(a);
+  setGraphFilters(a, { families: ["assets"] });
+  updateGraphView(b);
+  expect(families(b)).toEqual(["assets"]);
+  setGraphFilters(a, { families: ["code"] });
+  expect([families(a), families(b)]).toEqual([["code"], ["assets"]]);
+  // Un autre dossier reprend les derniers filtres choisis, pas la vue de celui-ci.
+  updateGraphView(a, { expanded: ["photos"] });
+  updateGraphView({ ...c, folder: "C:/y" });
+  expect(useGraphStore.getState().views["c:C:/y"]).toMatchObject({
+    families: ["code"],
+    expanded: [],
+  });
+});
+
+it("le graphe est branché", () => {
   const read = (path: string) => NodeFS.readFileSync(new URL(path, import.meta.url), "utf8");
-  expect(read("../../components/chat/RightPanelSurfaceContent.tsx")).toContain("<AtlasGraphPanel");
-  expect(read("../../components/ChatView.tsx")).toContain("onAddGraph=");
+  expect(read("../../components/Sidebar.tsx")).toContain("<GraphSidebarRow />");
+  expect(read("../panes/AtlasPanes.tsx")).toContain("<AtlasGraphPane");
+  expect(read("../../components/ThreadRouteView.tsx")).toContain("routeGraph={");
+  expect(read("../../routes/_chat.tsx")).toContain("useShownGraph(modalOpen)");
   expect(read("../../../../server/src/server.ts")).toContain("AtlasGraphRoute.layer");
 });

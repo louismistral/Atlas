@@ -47,7 +47,6 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
-const AtlasGraphPanel = lazy(() => import("../../atlas/graph/AtlasGraphPanel")); // [Atlas] A35
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
 const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
 const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
@@ -77,9 +76,6 @@ interface RightPanelFileProps {
   readonly onOpenFile: (relativePath: string, tabMode?: FileTabMode) => void;
   readonly onPendingChange: (relativePath: string, pending: boolean) => void;
 }
-
-// [Atlas] A35 : nommé pour AtlasGraphPanel, qui montre un fichier à côté du graphe
-export type RightPanelSurfaceContentProps = Parameters<typeof RightPanelSurfaceContent>[0];
 
 export function RightPanelSurfaceContent(props: {
   readonly surface: RightPanelSurface | null;
@@ -353,12 +349,5 @@ export function RightPanelSurfaceContent(props: {
         </Suspense>
       );
     }
-    // [Atlas] A35 : graphe des fichiers
-    case "atlas-graph":
-      return (
-        <Suspense fallback={null}>
-          <AtlasGraphPanel {...props} />
-        </Suspense>
-      );
   }
 }

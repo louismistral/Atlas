@@ -1,36 +1,57 @@
 // [Atlas] A23 : zone des sessions divisée façon Blender. La zone active (la dernière cliquée) affiche
 // la vue normale de T3, celle de l'adresse, avec ses panneaux ; les autres montrent leur session comme
 // le side chat. À plusieurs zones, l'en-tête de la session active monte dans une barre du haut commune.
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useNavigate } from "@tanstack/react-router";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { XIcon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { BackgroundThreadContext } from "../../components/chat/backgroundThread";
 import ChatView from "../../components/ChatView";
+import { DraftId } from "../../composerDraftStore";
 import { ComposerHandleContext } from "../../composerHandleContext";
-import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { getLocalStorageItem, useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { useThreadShell } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { folderName, GRAPH_PANEL, useFolderToOpen, useGraphStore } from "../graph/graphStore";
 import {
+  addGraph,
   closePane,
+  contentKey,
   crossingSeparator,
   dragSeparator,
   leaves,
   type Pane,
+  type PaneContent,
   type PanesState,
   type PaneThread,
   parsePanes,
   sameThread,
-  setLeafThread,
+  setLeaf,
   setRatios,
   splitPane,
 } from "./panes";
 import { PaneActionsContext, TopBarContext } from "./paneActions";
 
+const AtlasGraphPane = lazy(() => import("../graph/AtlasGraphPane")); // [Atlas] A35
 const TEXT = Schema.String;
+
+// [Atlas] A35 : au démarrage, oublie les fichiers ouverts dans les graphes dont la zone n'existe plus.
+{
+  const open = leaves(parsePanes(getLocalStorageItem("atlas:panes", TEXT) ?? "", null).root);
+  for (const key of Object.keys(useRightPanelStore.getState().byThreadKey)) {
+    const panel = parseScopedThreadKey(key);
+    if (
+      panel?.threadId.startsWith(GRAPH_PANEL) &&
+      !open.some(({ id }) => panel.threadId.startsWith(`${GRAPH_PANEL}${id}:`))
+    )
+      useRightPanelStore.getState().removeThread(panel);
+  }
+}
 
 const NO_PARENT_PANEL = { openToolDiff: () => {}, runShellCommand: () => {} };
 const EDITABLE = '[contenteditable="true"], textarea';
@@ -47,6 +68,7 @@ interface Ctx {
   readonly routeThread: PaneThread | null;
   readonly routeView: ReactNode;
   readonly activate: (leaf: LeafPane, refocus: boolean) => void;
+  readonly addGraph: () => void;
   readonly close: (leaf: LeafPane) => void;
   readonly single: boolean;
   readonly mosaic: RefObject<HTMLDivElement | null>;
@@ -54,18 +76,29 @@ interface Ctx {
   readonly takeRefocus: (leafId: string) => boolean;
 }
 
-export function AtlasPanes(props: { routeThread: ScopedThreadRef | null; children: ReactNode }) {
+export function AtlasPanes(props: {
+  routeThread: ScopedThreadRef | null;
+  routeDraft: DraftId | null;
+  /** [Atlas] A35 : le dossier du graphe, quand l'adresse est celle d'un graphe. */
+  routeGraph: string | null;
+  children: ReactNode;
+}) {
   const navigate = useNavigate();
   const [text, setText] = useLocalStorage<string, string>("atlas:panes", "", TEXT);
   const [topBar, setTopBar] = useState<HTMLDivElement | null>(null);
   const mosaic = useRef<HTMLDivElement>(null);
   const refocus = useRef<string | null>(null);
   const lastRoute = useRef<string | null | undefined>(undefined);
-  const routeThread = props.routeThread;
+  const { routeThread, routeDraft, routeGraph } = props;
   const state = parsePanes(text, routeThread);
   const save = (next: PanesState) => setText(JSON.stringify(next));
   const active = leaves(state.root).find((leaf) => leaf.id === state.active)!;
-  const routeKey = routeThread ? `${routeThread.environmentId}:${routeThread.threadId}` : null;
+  const route: PaneContent = {
+    thread: routeThread,
+    ...(routeDraft !== null && { draft: routeDraft }),
+    ...(routeGraph !== null && { graph: routeGraph }),
+  };
+  const routeKey = contentKey(route);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- la zone active suit la session ouverte par l'adresse (clic dans la barre latérale)
   useEffect(() => {
@@ -73,16 +106,30 @@ export function AtlasPanes(props: { routeThread: ScopedThreadRef | null; childre
     // l'ancienne adresse ne doit pas écraser la session de la zone qu'on vient d'activer.
     const changed = lastRoute.current !== routeKey;
     lastRoute.current = routeKey;
-    if (
-      routeThread !== null &&
-      (changed || active.thread === null) &&
-      !sameThread(active.thread, routeThread)
-    ) {
-      save(setLeafThread(state, active.id, routeThread));
-    }
+    const shown = contentKey(active);
+    if (routeKey !== null && (changed || shown === null) && shown !== routeKey)
+      save(setLeaf(state, active.id, route));
   });
 
-  const open = (thread: PaneThread | null) => {
+  // [Atlas] A35 : un graphe s'ouvre sur le dossier de la dernière session, sinon sur le dernier montré
+  const folderToOpen = useFolderToOpen();
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retient ce que l'adresse a montré en dernier, pour quand elle montrera autre chose
+  useEffect(() => {
+    if (routeThread !== null || routeDraft !== null)
+      useGraphStore.setState({ lastSession: { thread: routeThread, draft: routeDraft } });
+    else if (routeGraph) useGraphStore.setState({ lastFolder: routeGraph });
+  }, [routeThread, routeDraft, routeGraph]);
+
+  const open = (leaf: LeafPane | undefined) => {
+    if (leaf?.graph !== undefined) {
+      void navigate({ to: "/graph", search: { folder: leaf.graph } });
+      return;
+    }
+    if (leaf?.draft !== undefined) {
+      void navigate({ to: "/draft/$draftId", params: { draftId: DraftId.make(leaf.draft) } });
+      return;
+    }
+    const thread = leaf?.thread ?? null;
     if (thread === null) return;
     void navigate({
       to: "/$environmentId/$threadId",
@@ -96,14 +143,17 @@ export function AtlasPanes(props: { routeThread: ScopedThreadRef | null; childre
     if (leaf.id === state.active) return;
     refocus.current = focus ? leaf.id : null;
     save({ ...state, active: leaf.id });
-    open(leaf.thread);
+    open(leaf);
+  };
+  const openGraph = () => {
+    const folder = active.graph ?? folderToOpen;
+    save(addGraph(state, folder, { split: newId(), leaf: newId() }));
+    void navigate({ to: "/graph", search: { folder } });
   };
   const close = (leaf: LeafPane) => {
     const next = closePane(state, leaf.id);
     save(next);
-    if (leaf.id === state.active) {
-      open(leaves(next.root).find((other) => other.id === next.active)?.thread ?? null);
-    }
+    if (leaf.id === state.active) open(leaves(next.root).find(({ id }) => id === next.active));
   };
 
   const single = state.root.kind === "leaf";
@@ -113,6 +163,7 @@ export function AtlasPanes(props: { routeThread: ScopedThreadRef | null; childre
     routeThread,
     routeView: props.children,
     activate,
+    addGraph: openGraph,
     close,
     single,
     mosaic,
@@ -131,7 +182,7 @@ export function AtlasPanes(props: { routeThread: ScopedThreadRef | null; childre
           ref={setTopBar}
           data-atlas-topbar
           // oxlint-disable-next-line shadcn/no-arbitrary-values -- la largeur des boutons fixes de la fenêtre, après les boutons natifs
-          className="drag-region h-[var(--workspace-topbar-height)] shrink-0 border-b border-border/60 has-[header>.absolute[data-workspace-titlebar-controls]]:pr-[calc(var(--workspace-controls-right)+10.5rem)]"
+          className="drag-region h-[var(--workspace-topbar-height)] shrink-0 border-b border-border/60 has-[header>.absolute[data-workspace-titlebar-controls]]:pr-[calc(var(--workspace-controls-right)+6.5rem)]"
         />
       )}
       <TopBarContext value={single ? undefined : topBar}>
@@ -278,14 +329,20 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
     isActive && (ctx.routeThread === null || sameThread(leaf.thread, ctx.routeThread));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- le clic dans la saisie d'une zone remplace sa vue : on rend le curseur à la nouvelle saisie
   useEffect(() => {
-    if (showsRoute && ctx.takeRefocus(leaf.id)) {
+    if (showsRoute && leaf.graph === undefined && ctx.takeRefocus(leaf.id)) {
       body.current?.querySelector<HTMLElement>(EDITABLE)?.focus();
     }
   });
   const split = (dir: "row" | "col") =>
     ctx.save(splitPane(ctx.state, leaf.id, dir, { split: newId(), leaf: newId() }));
   let content: ReactNode;
-  if (showsRoute) {
+  if (leaf.graph !== undefined) {
+    content = (
+      <Suspense fallback={null}>
+        <AtlasGraphPane id={leaf.id} folder={leaf.graph} active={isActive} />
+      </Suspense>
+    );
+  } else if (showsRoute) {
     content = ctx.routeView;
   } else if (leaf.thread !== null) {
     content = (
@@ -311,7 +368,11 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
   } else {
     content = (
       <div className="flex h-full w-full items-center justify-center text-xs text-muted-foreground">
-        {isActive ? "Open a session from the sidebar" : "Empty area: click, then pick a session"}
+        {isActive
+          ? "Open a session from the sidebar"
+          : leaf.draft === undefined
+            ? "Empty area: click, then pick a session"
+            : "New session: click to write"}
       </div>
     );
   }
@@ -332,7 +393,11 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
               isActive ? "text-foreground" : "text-muted-foreground",
             )}
           >
-            {shell?.title ?? ""}
+            {leaf.graph !== undefined
+              ? `Graph / ${folderName(leaf.graph)}`
+              : leaf.draft !== undefined
+                ? "New session"
+                : shell?.title}
           </button>
           <button
             type="button"
@@ -352,7 +417,7 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
           ctx.activate(leaf, (event.target as HTMLElement).closest(EDITABLE) !== null)
         }
       >
-        <PaneActionsContext value={{ split }}>{content}</PaneActionsContext>
+        <PaneActionsContext value={{ split, addGraph: ctx.addGraph }}>{content}</PaneActionsContext>
       </div>
     </section>
   );

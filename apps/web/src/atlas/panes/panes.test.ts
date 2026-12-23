@@ -3,12 +3,14 @@
 import * as NodeFS from "node:fs";
 import { expect, it } from "vite-plus/test";
 import {
+  addGraph,
   closePane,
+  contentKey,
   crossingSeparator,
   dragSeparator,
   leaves,
   parsePanes,
-  setLeafThread,
+  setLeaf,
   setRatio,
   setRatios,
   splitPane,
@@ -22,13 +24,28 @@ it("divise, ferme, et rend la place à la voisine", () => {
   expect(state.active).toBe("b");
   state = splitPane(state, "b", "col", { split: "s2", leaf: "c" });
   expect(leaves(state.root).map((leaf) => leaf.id)).toEqual(["main", "b", "c"]);
-  state = setLeafThread(state, "c", { environmentId: "e", threadId: "u" });
+  state = setLeaf(state, "c", { thread: { environmentId: "e", threadId: "u" } });
   state = closePane(state, "b");
   expect(leaves(state.root).map((leaf) => leaf.id)).toEqual(["main", "c"]);
   expect(state.active).toBe("c");
   state = closePane(state, "c");
   expect(state.root).toEqual({ kind: "leaf", id: "main", thread: T });
   expect(state.active).toBe("main");
+});
+
+it("un graphe se met à droite de toutes les zones, et une session peut le remplacer", () => {
+  let state = splitPane(parsePanes("", T), "main", "col", { split: "s", leaf: "b" });
+  const before = state.root;
+  state = addGraph(state, "C:/a", { split: "g", leaf: "c" });
+  expect(state).toMatchObject({ active: "c", root: { dir: "row", a: before } });
+  const shown = () => leaves(state.root).map(contentKey);
+  expect(shown()).toEqual(["e:t", null, "graph:C:/a"]);
+  // Gardé tel quel d'un lancement à l'autre.
+  expect(parsePanes(JSON.stringify(state), null)).toEqual(state);
+  state = setLeaf(state, "c", { thread: null, draft: "d" });
+  expect(shown()).toEqual(["e:t", null, "draft:d"]);
+  state = setLeaf(state, "c", { thread: T });
+  expect(shown()).toEqual(["e:t", null, "e:t"]);
 });
 
 it("borne la taille d'une zone et relit un état abîmé comme une seule zone", () => {
@@ -72,7 +89,7 @@ it("la vue des sessions passe par les zones", () => {
     new URL("../../components/ThreadRouteView.tsx", import.meta.url),
     "utf8",
   );
-  expect(src).toContain("<AtlasPanes routeThread=");
+  expect(src).toContain("<AtlasPanes");
   const controls = NodeFS.readFileSync(
     new URL("../../components/chat/PanelLayoutControls.tsx", import.meta.url),
     "utf8",

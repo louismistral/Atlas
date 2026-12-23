@@ -16,9 +16,10 @@ for id in $(grep -E '^\| *A[0-9]+ *\|.*\| *en place *\|' ATLAS.md | grep -oE '^\
 done
 
 # 2. Tout fichier de T3 modifié par nous porte un marqueur ; le lockfile reste celui de T3.
+#    Sauf la liste des adresses, réécrite par T3 depuis `routes/` (en conflit : garder la sienne, elle se refait).
 base=$(cat atlas/base-t3.txt)
 if git rev-parse -q --verify "$base^{commit}" >/dev/null; then
-  for f in $(git diff --name-only "$base" -- . ':!ATLAS.md' ':!**/atlas/**' ':!atlas/**'); do
+  for f in $(git diff --name-only "$base" -- . ':!ATLAS.md' ':!**/atlas/**' ':!atlas/**' ':!apps/web/src/routeTree.gen.ts'); do
     [ -f "$f" ] || continue
     [ "$f" = pnpm-lock.yaml ] && { ko "pnpm-lock.yaml diffère de T3 (git checkout $base -- pnpm-lock.yaml, sauf dépendance ajoutée par nous et notée dans ATLAS.md)"; continue; }
     grep -q '\[Atlas\]' "$f" || ko "$f (fichier de T3) modifié sans marqueur [Atlas] Ax"

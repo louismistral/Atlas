@@ -313,6 +313,8 @@ import {
 // [Atlas] A34 : projets cachés selon le mode
 import { useAtlasModeFilter } from "../atlas/modes/AtlasModes";
 import { atlasVisibleThreads } from "../atlas/modes/modes";
+// [Atlas] A35 : la ligne du graphe
+import { GraphSidebarRow } from "../atlas/graph/GraphSidebarRow";
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -3597,6 +3599,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               activeSearchResultIndex={activeSearchResultIndex}
               onClearSearch={clearThreadSearch}
             />
+            {/* [Atlas] A35 : au-dessus des sessions épinglées, le graphe s'ouvre comme une session */}
+            <GraphSidebarRow />
           </SidebarGroup>
         }
       >

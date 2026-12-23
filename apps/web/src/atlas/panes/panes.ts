@@ -5,8 +5,15 @@ export interface PaneThread {
   readonly environmentId: string;
   readonly threadId: string;
 }
+/** Ce qu'une zone montre : une session, une nouvelle session pas encore envoyée, ou un graphe (A35). */
+export interface PaneContent {
+  readonly thread: PaneThread | null;
+  readonly draft?: string;
+  /** Le dossier du graphe. */
+  readonly graph?: string;
+}
 export type Pane =
-  | { readonly kind: "leaf"; readonly id: string; readonly thread: PaneThread | null }
+  | ({ readonly kind: "leaf"; readonly id: string } & PaneContent)
   | {
       readonly kind: "split";
       readonly id: string;
@@ -66,9 +73,36 @@ export function closePane(state: PanesState, leafId: string): PanesState {
   return { root, active };
 }
 
-export function setLeafThread(state: PanesState, leafId: string, thread: PaneThread | null) {
-  return { ...state, root: mapPane(state.root, leafId, (leaf) => ({ ...leaf, thread })) };
-}
+export const setLeaf = (state: PanesState, id: string, content: PaneContent): PanesState => ({
+  ...state,
+  root: mapPane(state.root, id, () => ({ kind: "leaf", id, ...content })),
+});
+/** Nom de ce qu'une zone montre ; null : rien. */
+export const contentKey = ({ thread, draft, graph }: PaneContent) =>
+  thread !== null
+    ? `${thread.environmentId}:${thread.threadId}`
+    : draft !== undefined
+      ? `draft:${draft}`
+      : graph !== undefined
+        ? `graph:${graph}`
+        : null;
+
+/** [Atlas] A35 : ajoute un graphe à droite de toutes les zones, sur toute la hauteur ; il devient actif. */
+export const addGraph = (
+  { root }: PanesState,
+  graph: string,
+  ids: { split: string; leaf: string },
+): PanesState => ({
+  root: {
+    kind: "split",
+    id: ids.split,
+    dir: "row",
+    ratio: 0.5,
+    a: root,
+    b: { kind: "leaf", id: ids.leaf, thread: null, graph },
+  },
+  active: ids.leaf,
+});
 
 export function setRatio(state: PanesState, splitId: string, ratio: number): PanesState {
   const clamped = clampRatio(ratio);

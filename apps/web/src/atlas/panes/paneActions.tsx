@@ -1,26 +1,36 @@
 // [Atlas] A23 : boutons « diviser » dans l'en-tête de la session, à côté du bouton des détails.
 // Fichier à part : AtlasPanes importe ChatView, qui affiche ces boutons.
-import { Columns2Icon, Rows2Icon } from "lucide-react";
+import { Columns2Icon, Rows2Icon, WaypointsIcon } from "lucide-react";
 import { createContext, use, type ComponentProps, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { Button } from "../../components/ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
+import { cn } from "../../lib/utils";
 
 // Les actions de la zone qui contient la vue, lues par les boutons de l'en-tête de la session.
 export const PaneActionsContext = createContext<{
   readonly split: (dir: "row" | "col") => void;
+  readonly addGraph: () => void; // [Atlas] A35
 } | null>(null);
 
 // La barre du haut commune des zones ; `undefined` : une seule zone, l'en-tête reste à sa place.
 export const TopBarContext = createContext<HTMLElement | null | undefined>(undefined);
 
-/** L'en-tête de la session : à sa place, ou dans la barre du haut commune quand il y a plusieurs zones. */
-export function AtlasTopBarHeader(props: ComponentProps<"header">) {
+/** Un en-tête : à sa place, ou dans la barre du haut commune quand il y a plusieurs zones. */
+export function InTopBar({ children }: { readonly children: ReactNode }) {
   const topBar = use(TopBarContext);
-  const header = <header {...props} />;
-  if (topBar === undefined) return header;
-  return topBar === null ? null : createPortal(header, topBar);
+  if (topBar === undefined) return children;
+  return topBar === null ? null : createPortal(children, topBar);
+}
+
+/** L'en-tête de la session ; son titre laisse la place de nos trois boutons, que T3 ne compte pas. */
+export function AtlasTopBarHeader(props: ComponentProps<"header">) {
+  return (
+    <InTopBar>
+      <header {...props} className={cn(props.className, "[&>:last-child]:mr-24")} />
+    </InTopBar>
+  );
 }
 
 /** Diviser à droite / en bas, à côté du bouton des détails de la session ; rien hors des zones. */
@@ -34,6 +44,9 @@ export function AtlasPaneButtons() {
       </HeaderButton>
       <HeaderButton label="Split down" onClick={() => actions.split("col")}>
         <Rows2Icon className="size-4" />
+      </HeaderButton>
+      <HeaderButton label="Split right with the graph" onClick={actions.addGraph}>
+        <WaypointsIcon className="size-4" />
       </HeaderButton>
     </>
   );

@@ -6,10 +6,10 @@ import { observeResize } from "../../lib/observeResize";
 import type { GraphNode } from "./graph";
 import {
   changeGraphFolder,
-  graphRoot,
-  updateGraphRoot,
-  useGraphStore,
   type GraphCamera,
+  type GraphPane,
+  updateGraphView,
+  useGraphView,
 } from "./graphStore";
 
 const HIT_SLOP = 10;
@@ -184,13 +184,13 @@ function draw(
 }
 
 export function GraphCanvas(props: {
-  readonly root: string;
+  readonly pane: GraphPane;
   readonly nodes: ReadonlyArray<GraphNode>;
   readonly selected: string | null;
   readonly onSelect: (path: string) => void;
   readonly onOpenOutside: (path: string) => void;
 }) {
-  const { root, nodes, selected } = props;
+  const { pane, nodes, selected } = props;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const colorsRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; camera: GraphCamera; moved: boolean } | null>(null);
@@ -198,9 +198,8 @@ export function GraphCanvas(props: {
   const click = useRef<{ node: GraphNode; timer: ReturnType<typeof setTimeout> } | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [hovered, setHovered] = useState<GraphNode | null>(null);
-  const savedCamera = useGraphStore((state) => graphRoot(state, root).camera);
-  const camera = savedCamera ?? fitCamera(nodes, size.width, size.height);
-  const setCamera = (next: GraphCamera) => updateGraphRoot(root, { camera: next });
+  const camera = useGraphView(pane).camera ?? fitCamera(nodes, size.width, size.height);
+  const setCamera = (next: GraphCamera) => updateGraphView(pane, { camera: next });
   const focus = hovered && nodes.includes(hovered) ? hovered : null;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dessine dans le canvas à chaque rendu, thème compris
@@ -305,9 +304,9 @@ export function GraphCanvas(props: {
         timer: setTimeout(select, graphOpensOutside(node.name) ? DOUBLE_CLICK_MS : 0),
       };
     } else if (node.kind === "more") {
-      changeGraphFolder(root, node.parent!, camera, "expand");
+      changeGraphFolder(pane, node.parent!, camera, "expand");
     } else if (node.level > 0) {
-      changeGraphFolder(root, node, camera, "toggle");
+      changeGraphFolder(pane, node, camera, "toggle");
     }
   };
 
