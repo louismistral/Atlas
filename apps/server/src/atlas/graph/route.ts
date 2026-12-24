@@ -1,5 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- chemins absolus de Windows et lancement de l'explorateur.
-// [Atlas] A35 : routes du panneau Graph. GET lit un dossier, POST ouvre un fichier dans son logiciel.
+// [Atlas] A35 : routes du panneau Graph. Lire un dossier et ses liens, attendre qu'un markdown y change, ouvrir un
+// fichier dans son logiciel.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -7,6 +8,7 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   graphOpensOutside,
+  type GraphScan,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { isNetworkPath } from "@t3tools/shared/path";
@@ -17,20 +19,26 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import { authenticateRawRouteWithScope } from "../../http.ts";
 import { requestUrl } from "../../requestUrl.ts";
+import { readLinks, watchMarkdown } from "./links.ts";
 import { scanFolder } from "./scan.ts";
 
+const searchParam = Effect.fnUntraced(function* (name: string) {
+  const request = yield* HttpServerRequest.HttpServerRequest;
+  return Option.getOrUndefined(requestUrl(request))?.searchParams.get(name) ?? "";
+});
 // Un chemin réseau enverrait le compte Windows au serveur nommé.
 const absolutePathParam = Effect.gen(function* () {
-  const request = yield* HttpServerRequest.HttpServerRequest;
-  const path = Option.getOrUndefined(requestUrl(request))?.searchParams.get("path") ?? "";
+  const path = yield* searchParam("path");
   return NodePath.isAbsolute(path) && !isNetworkPath(path) ? path : null;
 });
 
 const scanJson = (path: string) =>
-  scanFolder(path).then(
-    (scan) => JSON.stringify(scan),
-    () => null,
-  );
+  scanFolder(path)
+    .then(async (scan) => {
+      const links = await readLinks(path, scan.tree);
+      return JSON.stringify({ ...scan, links } satisfies GraphScan);
+    })
+    .catch(() => null);
 
 const scanRoute = HttpRouter.add(
   "GET",
@@ -43,6 +51,27 @@ const scanRoute = HttpRouter.add(
     return body === null
       ? HttpServerResponse.empty({ status: 404 })
       : HttpServerResponse.text(body, { contentType: "application/json" });
+  }),
+);
+
+/** Répond dès qu'un markdown du dossier change (200), ou sans rien après un moment (204) : le graphe redemande. */
+const changesRoute = HttpRouter.add(
+  "GET",
+  "/api/atlas/graph/changes",
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthFilesystemReadScope);
+    const path = yield* absolutePathParam;
+    if (path === null) return HttpServerResponse.empty({ status: 400 });
+    const changed = yield* Effect.callback<boolean>((resume) => {
+      try {
+        const stop = watchMarkdown(path, () => resume(Effect.succeed(true)));
+        return Effect.sync(stop);
+      } catch {
+        resume(Effect.succeed(false));
+      }
+    }).pipe(Effect.timeoutOption("20 seconds"));
+    if (Option.isNone(changed)) return HttpServerResponse.empty({ status: 204 });
+    return HttpServerResponse.empty({ status: changed.value ? 200 : 404 });
   }),
 );
 
@@ -74,4 +103,4 @@ const openRoute = HttpRouter.add(
   }),
 );
 
-export const layer = Layer.mergeAll(scanRoute, openRoute);
+export const layer = Layer.mergeAll(scanRoute, changesRoute, openRoute);

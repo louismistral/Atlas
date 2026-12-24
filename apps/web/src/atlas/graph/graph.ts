@@ -1,13 +1,25 @@
 // [Atlas] A35 : du dossier lu par le serveur aux points du graphe. Arbre radial : un cercle par niveau,
 // l'angle partagé selon le nombre de feuilles. Logique pure.
+import { GRAPH_SECOND_BRAIN } from "@t3tools/contracts";
 import type { GraphDivision, GraphFamily, GraphFile, SortedFolder } from "./families";
+import type { GraphForces } from "./simulation";
 
-export interface GraphFilters {
+export interface FileFilters {
   readonly families: ReadonlyArray<GraphFamily>;
   readonly hiddenDivisions: ReadonlyArray<GraphDivision>;
   readonly hiddenExtensions: ReadonlyArray<string>;
+}
+export interface GraphFilters extends FileFilters {
   /** Niveaux ouverts d'office. */
   readonly depth: number;
+  /** Ce qui place les points : les dossiers, ou les liens entre les fichiers. */
+  readonly mode: "folders" | "links";
+  /** Dessine aussi les liens par-dessus les dossiers. */
+  readonly showLinks: boolean;
+  /** Les liens montrés d'un fichier : ceux qu'il cite, ceux qui le citent, ou les deux. */
+  readonly direction: "links" | "backlinks" | "both";
+  readonly notion: boolean;
+  readonly forces: GraphForces;
 }
 export interface GraphView extends GraphFilters {
   /** Dossiers ouverts ou fermés à la main, par chemin. */
@@ -20,11 +32,19 @@ export const DEFAULT_GRAPH_FILTERS: GraphFilters = {
   hiddenDivisions: [],
   hiddenExtensions: [],
   depth: 3,
+  mode: "folders",
+  showLinks: false,
+  direction: "both",
+  notion: true,
+  forces: { center: 1, repel: 20, link: 1, distance: 30 },
 };
 
 export interface GraphNode {
-  readonly kind: "folder" | "file" | "more";
-  /** Chemin depuis le dossier central, avec `/` ; vide pour le centre. Une bulle porte celui de son dossier. */
+  readonly kind: "folder" | "file" | "more" | "notion";
+  /**
+   * Chemin depuis le dossier central, avec `/` ; vide pour le centre. Une bulle porte celui de son dossier, un
+   * fichier d'ailleurs son chemin complet.
+   */
   readonly path: string;
   readonly name: string;
   readonly level: number;
@@ -37,10 +57,13 @@ export interface GraphNode {
   readonly radius: number;
   readonly x: number;
   readonly y: number;
+  /** Placé par les liens : combien il en a. */
+  readonly degree?: number;
+  /** Page Notion. */
+  readonly url?: string;
 }
 
 // On ne remonte pas plus haut que le second brain de Louis ou, ailleurs, que le dossier d'un projet.
-const SECOND_BRAIN = "00 - Second Brain";
 const segments = (folder: string) => folder.split(/[\\/]/).filter(Boolean);
 /** Le dossier du dessus ; null : on est tout en haut. */
 export function parentFolder(folder: string, projects: ReadonlyArray<string>) {
@@ -49,8 +72,8 @@ export function parentFolder(folder: string, projects: ReadonlyArray<string>) {
   if (path.length === segments(folder).length) return null;
   const inside = (project: string) =>
     segments(project).every((name, index) => name.toLowerCase() === path[index]?.toLowerCase());
-  const allowed = segments(folder).includes(SECOND_BRAIN)
-    ? path.includes(SECOND_BRAIN)
+  const allowed = segments(folder).includes(GRAPH_SECOND_BRAIN)
+    ? path.includes(GRAPH_SECOND_BRAIN)
     : projects.some(inside);
   return allowed ? parent : null;
 }
@@ -80,12 +103,14 @@ interface Draft extends Omit<GraphNode, "parent" | "angle" | "radius" | "x" | "y
   weight: number;
 }
 
-const isOffered = ({ family, division }: GraphFile, view: GraphFilters) =>
+const isOffered = ({ family, division }: GraphFile, view: FileFilters) =>
   view.families.includes(family) && (division === null || !view.hiddenDivisions.includes(division));
 
+export const isShown = (file: GraphFile, view: FileFilters) =>
+  isOffered(file, view) && !view.hiddenExtensions.includes(file.extension);
+
 export function buildGraph(tree: SortedFolder, view: GraphView): GraphNode[] {
-  const visible = (file: GraphFile) =>
-    isOffered(file, view) && !view.hiddenExtensions.includes(file.extension);
+  const visible = (file: GraphFile) => isShown(file, view);
   const counts = new Map<SortedFolder, number>();
   const count = (folder: SortedFolder): number => {
     const total =
@@ -174,21 +199,17 @@ export function buildGraph(tree: SortedFolder, view: GraphView): GraphNode[] {
 }
 
 /** Les trois lignes de filtres : combien de fichiers derrière chacun. */
-export function filterCounts(tree: SortedFolder, view: GraphFilters) {
+export function filterCounts(files: Iterable<GraphFile>, view: FileFilters) {
   const families = new Map<GraphFamily, number>();
   const divisions = new Map<GraphDivision, number>();
   /** Seulement ce que les familles et les divisions laissent passer. */
   const extensions = new Map<string, number>();
   const add = <Key>(counts: Map<Key, number>, key: Key) =>
     counts.set(key, (counts.get(key) ?? 0) + 1);
-  const visit = (folder: SortedFolder) => {
-    for (const file of folder[2]) {
-      add(families, file.family);
-      if (file.division !== null) add(divisions, file.division);
-      if (isOffered(file, view)) add(extensions, file.extension);
-    }
-    folder[1].forEach(visit);
-  };
-  visit(tree);
+  for (const file of files) {
+    add(families, file.family);
+    if (file.division !== null) add(divisions, file.division);
+    if (isOffered(file, view)) add(extensions, file.extension);
+  }
   return { families, divisions, extensions };
 }

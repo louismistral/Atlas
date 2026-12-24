@@ -4,7 +4,7 @@ import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 
 import { observeResize } from "../../lib/observeResize";
 import type { GraphFamily } from "./families";
-import type { GraphNode } from "./graph";
+import type { GraphFilters, GraphNode } from "./graph";
 import {
   changeGraphFolder,
   type GraphCamera,
@@ -12,8 +12,11 @@ import {
   updateGraphView,
   useGraphView,
 } from "./graphStore";
+import { isElsewhere, linkSide } from "./links";
+import type { GraphEdge } from "./simulation";
 
 const HIT_SLOP = 10;
+const EDGES_AT_ONCE = 200;
 // Laisse au double-clic le temps d'arriver avant que l'aperçu ne décale le graphe sous le curseur.
 const DOUBLE_CLICK_MS = 250;
 
@@ -26,6 +29,7 @@ const COLOR_CLASSES = {
   blue: "text-[#257de0] dark:text-[#338ced]",
   orange: "text-[#f47230] dark:text-[#e76624]",
   green: "text-[#00b894] dark:text-[#00a888]",
+  link: "text-[#7c3aed] dark:text-[#a78bfa]",
 } as const;
 type Colors = Record<keyof typeof COLOR_CLASSES, string>;
 /** Mêmes formes que `SWATCHES`, sur les boutons. */
@@ -43,9 +47,14 @@ const MARKS: Record<
   other: { color: "muted", shape: "circle", hollow: true },
 };
 
+const keyOf = ({ kind, path }: GraphNode) => `${kind}:${path}`;
+function baseSize({ kind, level, degree }: GraphNode) {
+  if (level === 0) return 12;
+  if (degree !== undefined) return Math.min(10, 4 + Math.sqrt(degree) * 0.8);
+  return kind === "file" ? 4.5 : kind === "more" ? 9 : 5.5;
+}
 const nodeSize = (node: GraphNode, scale: number) =>
-  (node.kind === "file" ? 4.5 : node.kind === "more" ? 9 : node.level === 0 ? 12 : 5.5) *
-  Math.max(0.55, Math.min(1.25, scale));
+  baseSize(node) * Math.max(0.55, Math.min(1.25, scale));
 
 /** Cadre tout le graphe, avec la place des noms de part et d'autre du dernier cercle. */
 function fitCamera(nodes: ReadonlyArray<GraphNode>, width: number, height: number): GraphCamera {
@@ -58,6 +67,8 @@ function draw(
   canvas: HTMLCanvasElement,
   colors: Colors,
   nodes: ReadonlyArray<GraphNode>,
+  edges: ReadonlyArray<GraphEdge>,
+  { mode, direction }: Pick<GraphFilters, "mode" | "direction">,
   camera: GraphCamera,
   size: { width: number; height: number },
   focus: GraphNode | null,
@@ -79,8 +90,9 @@ function draw(
     context.arc(x, y, radius, 0, 2 * Math.PI);
   };
 
+  const byLinks = mode === "links";
   context.strokeStyle = colors.border;
-  for (const radius of new Set(nodes.map((node) => node.radius))) {
+  for (const radius of new Set(byLinks ? [] : nodes.map((node) => node.radius))) {
     if (radius === 0) continue;
     circle(centerX, centerY, radius * scale);
     context.stroke();
@@ -109,6 +121,74 @@ function draw(
   }
   context.globalAlpha = 1;
 
+  // Les liens du fichier survolé, sinon ouvert, sinon au centre, ressortent dans le sens choisi.
+  const watched =
+    focus === null
+      ? nodes.findIndex((node) => node.kind === "file" && node.path === selected)
+      : nodes.indexOf(focus);
+  const center = watched === -1 && byLinks ? nodes.findIndex(({ level }) => level === 0) : watched;
+  const near = new Set<GraphNode>();
+  const strong: GraphEdge[] = [];
+  const faint: GraphEdge[] = [];
+  for (const edge of edges) {
+    const side = linkSide(edge, center);
+    const wanted =
+      side !== null &&
+      ((direction !== "backlinks" && side.link) || (direction !== "links" && side.backlink));
+    (wanted ? strong : faint).push(edge);
+    if (wanted) near.add(nodes[side.other]!);
+  }
+  const drawEdges = (drawn: ReadonlyArray<GraphEdge>, arrows: boolean) => {
+    const lines = new Path2D();
+    const heads = new Path2D();
+    const arrow = (node: GraphNode, fromX: number, fromY: number) => {
+      const x = centerX + node.x * scale;
+      const y = centerY + node.y * scale;
+      const angle = Math.atan2(y - fromY, x - fromX);
+      const gap = nodeSize(node, scale) + 1.5;
+      const point = (distance: number, side: number): [number, number] => [
+        x - Math.cos(angle) * distance + Math.sin(angle) * side,
+        y - Math.sin(angle) * distance - Math.cos(angle) * side,
+      ];
+      const length = 7 * Math.max(0.7, Math.min(1.2, scale));
+      heads.moveTo(...point(gap, 0));
+      heads.lineTo(...point(gap + length, length * 0.42));
+      heads.lineTo(...point(gap + length, -length * 0.42));
+      heads.closePath();
+    };
+    for (const { from, to, both } of drawn) {
+      const [a, b] = [nodes[from]!, nodes[to]!];
+      // Par-dessus l'arbre, un lien passe vers le centre : il ne se confond pas avec les branches.
+      const bend = byLinks ? 0.5 : 0.28;
+      const middleX = centerX + (a.x + b.x) * bend * scale;
+      const middleY = centerY + (a.y + b.y) * bend * scale;
+      lines.moveTo(centerX + a.x * scale, centerY + a.y * scale);
+      const end: [number, number] = [centerX + b.x * scale, centerY + b.y * scale];
+      if (byLinks) lines.lineTo(...end);
+      else lines.quadraticCurveTo(middleX, middleY, ...end);
+      if (!arrows) continue;
+      arrow(b, middleX, middleY);
+      if (both) arrow(a, middleX, middleY);
+    }
+    context.stroke(lines);
+    // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- le `fill` d'un canvas, pas d'un tableau
+    context.fill(heads);
+  };
+  context.strokeStyle = colors.link;
+  context.fillStyle = colors.link;
+  context.lineWidth = 1;
+  context.globalAlpha = focus ? 0.12 : 0.3;
+  // Par paquets : un seul tracé de milliers de traits coûte bien plus cher.
+  for (let start = 0; start < faint.length; start += EDGES_AT_ONCE)
+    drawEdges(faint.slice(start, start + EDGES_AT_ONCE), scale > 0.55 && !focus);
+  context.lineWidth = 1.5;
+  context.globalAlpha = 0.95;
+  drawEdges(strong, true);
+  context.globalAlpha = 1;
+  /** Survoler un point efface ceux qui ne lui sont pas liés. */
+  const isDim = (node: GraphNode) => byLinks && focus !== null && node !== focus && !near.has(node);
+
+  const fontFamily = view.getComputedStyle(canvas).fontFamily;
   const onScreen: Array<{ node: GraphNode; x: number; y: number; radius: number }> = [];
   for (const node of nodes) {
     const x = centerX + node.x * scale;
@@ -116,8 +196,26 @@ function draw(
     if (x < -60 || y < -20 || x > width + 60 || y > height + 20) continue;
     const radius = nodeSize(node, scale);
     onScreen.push({ node, x, y, radius });
+    context.globalAlpha = isDim(node) ? 0.25 : 1;
+    if (node.kind === "notion") {
+      context.beginPath();
+      context.roundRect(x - radius, y - radius, radius * 2, radius * 2, radius * 0.35);
+      context.fillStyle = colors.background;
+      context.fill();
+      context.strokeStyle = colors.foreground;
+      context.lineWidth = 1.2;
+      context.stroke();
+      context.font = `700 ${radius * 1.5}px ${fontFamily}`;
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.fillStyle = colors.foreground;
+      context.fillText("N", x, y + radius * 0.1);
+      context.textAlign = "start";
+      continue;
+    }
     if (node.kind === "file") {
       const { color, shape, hollow } = MARKS[node.family ?? "other"];
+      const elsewhere = isElsewhere(node.path);
       if (shape === "circle") circle(x, y, radius);
       else {
         context.beginPath();
@@ -130,12 +228,14 @@ function draw(
           context.closePath();
         }
       }
-      context.fillStyle = hollow ? colors.background : colors[color];
+      context.fillStyle = hollow || elsewhere ? colors.background : colors[color];
       context.fill();
-      if (hollow) {
+      if (hollow || elsewhere) {
         context.strokeStyle = colors[color];
         context.lineWidth = 1.4;
+        context.setLineDash(elsewhere ? [2.5, 2] : []);
         context.stroke();
+        context.setLineDash([]);
       }
       if (node.path === selected) {
         circle(x, y, radius + 3);
@@ -156,16 +256,24 @@ function draw(
   }
 
   // Les noms qui se chevaucheraient attendent le zoom ; la branche survolée et les dossiers passent d'abord.
-  const rank = ({ node }: { node: GraphNode }) =>
-    (trail.has(node) || node.path === selected ? 0 : node.kind === "file" ? 200 : 100) + node.level;
+  context.globalAlpha = 1;
+  const rank = ({ node }: { node: GraphNode }) => {
+    if (trail.has(node) || node.path === selected) return node.level;
+    if (byLinks) return node.level === 0 ? 1 : (near.has(node) ? 100 : 200) - (node.degree ?? 0);
+    return (node.kind === "file" ? 200 : 100) + node.level;
+  };
   const fontSize = Math.max(10, Math.min(13, 11 * scale));
-  const fontFamily = view.getComputedStyle(canvas).fontFamily;
   const taken: Array<[number, number, number, number]> = [];
   context.textBaseline = "middle";
   context.lineJoin = "round";
   context.lineWidth = 3.5;
   context.strokeStyle = colors.background;
-  for (const { node, x, y, radius } of onScreen.toSorted((a, b) => rank(a) - rank(b))) {
+  // De loin, un grand graphe de liens ne nomme que ses fichiers les plus liés ; zoomer montre les autres.
+  const isNamed = ({ node }: { node: GraphNode }) =>
+    !isDim(node) &&
+    (!byLinks || scale > 0.5 || (node.degree ?? 0) >= 4 / scale || rank({ node }) < 100);
+  const named = onScreen.filter(isNamed).toSorted((a, b) => rank(a) - rank(b));
+  for (const { node, x, y, radius } of named) {
     const lit = trail.has(node);
     const longest = lit || node.level === 0 ? 60 : 26;
     const name = node.name.length > longest ? `${node.name.slice(0, longest - 1)}…` : node.name;
@@ -173,9 +281,9 @@ function draw(
       node.kind === "folder" && !node.open
         ? `${name} · ${node.count.toLocaleString("en-US")}`
         : name;
-    context.font = `${node.kind === "file" ? 400 : 600} ${node.level === 0 ? 13 : fontSize}px ${fontFamily}`;
+    context.font = `${node.level > 0 && node.kind !== "folder" ? 400 : 600} ${node.level === 0 ? 13 : fontSize}px ${fontFamily}`;
     const textWidth = context.measureText(label).width;
-    const centered = node.level === 0;
+    const centered = byLinks || node.level === 0;
     const left = centered
       ? x - textWidth / 2
       : Math.cos(node.angle) < -0.05
@@ -197,7 +305,10 @@ function draw(
       continue;
     taken.push(box);
     context.strokeText(label, left, top);
-    context.fillStyle = node.kind === "file" && !lit ? colors.muted : colors.foreground;
+    context.fillStyle =
+      node.kind === "file" && node.level > 0 && !lit && !near.has(node)
+        ? colors.muted
+        : colors.foreground;
     context.fillText(label, left, top);
   }
 }
@@ -205,13 +316,15 @@ function draw(
 export function GraphCanvas(props: {
   readonly pane: GraphPane;
   readonly nodes: ReadonlyArray<GraphNode>;
+  readonly edges: ReadonlyArray<GraphEdge>;
   readonly selected: string | null;
-  readonly onSelect: (path: string) => void;
+  /** Clic sur un fichier ou une page Notion. */
+  readonly onSelect: (node: GraphNode) => void;
   readonly onOpenOutside: (path: string) => void;
   /** Double-clic sur un dossier : il devient le centre ; `""`, le centre lui-même : on remonte. */
   readonly onCenter: (path: string) => void;
 }) {
-  const { pane, nodes, selected } = props;
+  const { pane, nodes, edges, selected } = props;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const colorsRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; camera: GraphCamera; moved: boolean } | null>(null);
@@ -222,25 +335,27 @@ export function GraphCanvas(props: {
     undo?: () => void;
   } | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const [hovered, setHovered] = useState<GraphNode | null>(null);
+  const [hovered, setHovered] = useState<string | null>(null);
   const view = useGraphView(pane);
   const camera = view.camera ?? fitCamera(nodes, size.width, size.height);
   const setCamera = (next: GraphCamera) => updateGraphView(pane, { camera: next });
-  const focus = hovered && nodes.includes(hovered) ? hovered : null;
+  const focusIndex = hovered === null ? -1 : nodes.findIndex((node) => keyOf(node) === hovered);
+  const focus = nodes[focusIndex] ?? null;
+  const sides = focus ? edges.flatMap((edge) => linkSide(edge, focusIndex) ?? []) : [];
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dessine dans le canvas à chaque rendu, thème compris
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     const swatches = colorsRef.current;
     if (!canvas || !swatches || size.width === 0) return;
-    const view = canvas.ownerDocument.defaultView!;
+    const { getComputedStyle } = canvas.ownerDocument.defaultView!;
     const colors = Object.fromEntries(
       Object.keys(COLOR_CLASSES).map((name, index) => [
         name,
-        view.getComputedStyle(swatches.children[index]!).color,
+        getComputedStyle(swatches.children[index]!).color,
       ]),
     ) as Colors;
-    draw(canvas, colors, nodes, camera, size, focus, selected);
+    draw(canvas, colors, nodes, edges, view, camera, size, focus, selected);
   });
 
   const measure = (host: HTMLDivElement | null) => {
@@ -301,7 +416,8 @@ export function GraphCanvas(props: {
   const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
     const current = drag.current;
     if (!current) {
-      setHovered(nodeAt(event));
+      const node = nodeAt(event);
+      setHovered(node && keyOf(node));
       return;
     }
     const x = event.clientX - current.x;
@@ -328,11 +444,14 @@ export function GraphCanvas(props: {
     const node = nodeAt(event);
     click.current = node && { node };
     if (!node) return;
-    if (node.kind === "file") {
-      const select = () => props.onSelect(node.path);
+    if (node.kind === "file" || node.kind === "notion") {
+      const select = () => props.onSelect(node);
       click.current = {
         node,
-        timer: setTimeout(select, graphOpensOutside(node.name) ? DOUBLE_CLICK_MS : 0),
+        timer: setTimeout(
+          select,
+          node.kind === "file" && graphOpensOutside(node.name) ? DOUBLE_CLICK_MS : 0,
+        ),
       };
     } else if (node.kind === "more") {
       changeGraphFolder(pane, node.parent!, camera, "expand");
@@ -374,13 +493,15 @@ export function GraphCanvas(props: {
       />
       {focus ? (
         <div className="pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-1rem)] truncate rounded-md border border-border/60 bg-popover px-2 py-1 text-xs text-popover-foreground">
-          {focus.path || focus.name}
-          {focus.kind === "file" ? null : (
-            <span className="text-muted-foreground">
-              {" "}
-              · {focus.count.toLocaleString("en-US")} files
-            </span>
-          )}
+          {(focus.kind === "notion" ? "" : focus.path) || focus.name}
+          <span className="text-muted-foreground">
+            {focus.kind === "folder" || focus.kind === "more"
+              ? ` · ${focus.count.toLocaleString("en-US")} files`
+              : null}
+            {sides.length > 0
+              ? ` · ${sides.filter((side) => side.link).length} links · ${sides.filter((side) => side.backlink).length} backlinks`
+              : null}
+          </span>
         </div>
       ) : null}
     </div>

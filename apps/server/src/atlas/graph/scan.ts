@@ -5,7 +5,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import type { GraphScan } from "@t3tools/contracts";
 
-const TECHNICAL_FOLDERS = new Set([
+export const TECHNICAL_FOLDERS = new Set([
   ".deps",
   ".git",
   ".next",
@@ -21,7 +21,10 @@ const FOLDERS_AT_ONCE = 64;
 
 type OpenFolder = [name: string, folders: OpenFolder[], files: string[]];
 
-export async function scanFolder(root: string, maxEntries = MAX_ENTRIES): Promise<GraphScan> {
+export async function scanFolder(
+  root: string,
+  maxEntries = MAX_ENTRIES,
+): Promise<Omit<GraphScan, "links">> {
   const tree: OpenFolder = [NodePath.basename(root) || root, [], []];
   const hidden = new Set<string>();
   let unreadable = 0;

@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- lit les fichiers source de T3.
 // [Atlas] A35 : calcul du graphe des fichiers et branchement du panneau.
 import * as NodeFS from "node:fs";
-import type { GraphFolder } from "@t3tools/contracts";
+import type { GraphFolder, GraphScan } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import { sortFolder } from "./families";
 import {
@@ -15,6 +15,8 @@ import {
   topFolder,
 } from "./graph";
 import { type GraphPane, setGraphFilters, updateGraphView, useGraphStore } from "./graphStore";
+import { folderEdges, linkGraph, linkSide, readScan } from "./links";
+import { createSimulation } from "./simulation";
 
 const names = (count: number, extension: string) =>
   Array.from({ length: count }, (_, index) => `${index}${extension}`);
@@ -33,6 +35,13 @@ const SCANNED: GraphFolder = [
   ["CLAUDE.md", "poster.psd", "Makefile"],
 ];
 const TREE = sortFolder(SCANNED, "C:\\Projet");
+const EMPTY_SCAN: GraphScan = {
+  tree: ["Projet", [], []],
+  hidden: [],
+  unreadable: 0,
+  truncated: false,
+  links: { links: [], notion: {}, broken: 0 },
+};
 const shown = (over?: Partial<GraphView>) =>
   buildGraph(TREE, view(over)).map((node) => `${node.kind} ${node.path || "."} ${node.count}`);
 
@@ -103,7 +112,7 @@ it("filtre sur trois niveaux : famille, division, extension", () => {
   expect(shown({ hiddenExtensions: [".md"] })).toEqual(["folder . 0"]);
   expect(shown({ hiddenDivisions: ["otherNotes"] })).toEqual(["folder . 1", "file CLAUDE.md 1"]);
   const { families, divisions, extensions } = filterCounts(
-    TREE,
+    readScan({ ...EMPTY_SCAN, tree: SCANNED }, "C:\\Projet").files.values(),
     view({ hiddenDivisions: ["otherNotes"] }),
   );
   // Une division éteinte garde son nombre, mais ses fichiers ne comptent plus dans les extensions.
@@ -155,6 +164,117 @@ it("ne superpose jamais deux points, même très nombreux ou très inégaux", ()
     });
     expect(closest).toBeGreaterThan(12.5);
   }
+});
+
+const LINKED = readScan(
+  {
+    ...EMPTY_SCAN,
+    tree: [
+      "Projet",
+      [
+        ["a", [], ["CLAUDE.md", "TASKS.md"]],
+        ["b", [], ["TASKS.md", "seul.md", "script.py", "pas cité.py"]],
+      ],
+      ["zebra.md", "CLAUDE.md"],
+    ],
+    links: {
+      links: [
+        ["CLAUDE.md", "a/TASKS.md"],
+        ["a/TASKS.md", "CLAUDE.md"],
+        ["CLAUDE.md", "b/script.py"],
+        ["CLAUDE.md", "C:/ailleurs/CLAUDE.md"],
+        ["a/CLAUDE.md", "notion:1"],
+        ["b/TASKS.md", "a/TASKS.md"],
+        ["b/TASKS.md", "a/CLAUDE.md"],
+      ],
+      notion: { "notion:1": { url: "https://app.notion.com/1", title: "Page" } },
+      broken: 0,
+    },
+  },
+  "C:/Projet",
+);
+
+it("mode Links : tous les markdown, orphelins compris, et seulement les autres fichiers cités", () => {
+  const drawn = (over: Partial<GraphView> = {}) => {
+    const { nodes, edges, main } = linkGraph(LINKED, view(over));
+    const name = (index: number) => nodes[index]!.name;
+    return {
+      main: nodes[main]?.path,
+      names: nodes.map((node) => node.name).toSorted(),
+      edges: edges.map(({ from, to, both }) => `${name(from)} ${both ? "<>" : ">"} ${name(to)}`),
+    };
+  };
+  const both = drawn({ families: ["notes", "code"] });
+  // Le `CLAUDE.md` le moins profond est au centre ; deux fichiers de même nom prennent celui de leur dossier.
+  expect(both.main).toBe("CLAUDE.md");
+  expect(both.names).toEqual(
+    [
+      "CLAUDE.md",
+      "Page",
+      "a/CLAUDE.md",
+      "a/TASKS.md",
+      "ailleurs/CLAUDE.md",
+      "b/TASKS.md",
+      "script.py",
+      "seul.md",
+      "zebra.md",
+    ].toSorted(),
+  );
+  expect(both.edges).toContain("CLAUDE.md <> a/TASKS.md");
+  expect(both.edges).toContain("CLAUDE.md > script.py");
+  const notes = drawn({ notion: false });
+  expect(notes.names).not.toContain("script.py");
+  expect(notes.names).not.toContain("Page");
+  // Sans les `CLAUDE.md`, le premier markdown du dossier prend le centre.
+  expect(drawn({ hiddenDivisions: ["instructions"] }).main).toBe("zebra.md");
+  const { edges, main } = linkGraph(LINKED, view());
+  expect(edges.flatMap((edge) => linkSide(edge, main) ?? [])).toMatchObject([
+    { link: true, backlink: true },
+    { link: true, backlink: false },
+  ]);
+});
+
+it("mode Folders : un lien vers un fichier d'un dossier fermé mène à ce dossier, une seule fois", () => {
+  const drawn = (over: Partial<GraphView>) => {
+    const nodes = buildGraph(LINKED.tree, view(over));
+    return folderEdges(LINKED, nodes, view(over))
+      .map(({ from, to, both }) => `${nodes[from]!.path} ${both ? "<>" : ">"} ${nodes[to]!.path}`)
+      .toSorted();
+  };
+  expect(drawn({})).toEqual([
+    "CLAUDE.md <> a/TASKS.md",
+    "b/TASKS.md > a/CLAUDE.md",
+    "b/TASKS.md > a/TASKS.md",
+  ]);
+  expect(drawn({ depth: 1 })).toEqual(["CLAUDE.md <> a", "b > a"]);
+});
+
+it("les forces s'arrêtent, gardent le principal au centre et ne superposent rien", () => {
+  // Une étoile, une chaîne et des orphelins ; deux points partent du même endroit.
+  const edges = [
+    ...Array.from({ length: 60 }, (_, index) => ({ from: 3, to: index + 4, both: false })),
+    ...Array.from({ length: 30 }, (_, index) => ({ from: index + 70, to: index + 71, both: true })),
+  ];
+  const start = Array.from({ length: 400 }, (_, index) =>
+    index < 2 ? { x: 50, y: 50 } : undefined,
+  );
+  const settle = () => {
+    const { forces } = DEFAULT_GRAPH_FILTERS;
+    const simulation = createSimulation({ edges, pinned: 3, forces, start, heat: 1 });
+    let steps = 0;
+    for (; !simulation.isCold(); steps += 1) simulation.step();
+    return { ...simulation, steps };
+  };
+  const { x, y, steps } = settle();
+  expect(steps).toBeLessThan(400);
+  expect([x[3], y[3]]).toEqual([0, 0]);
+  let closest = Number.POSITIVE_INFINITY;
+  x.forEach((left, a) => {
+    for (let b = a + 1; b < x.length; b += 1)
+      closest = Math.min(closest, Math.hypot(left - x[b]!, y[a]! - y[b]!));
+  });
+  expect(closest).toBeGreaterThan(9);
+  expect(settle().x).toEqual(x);
 });
 
 it("chaque graphe a sa vue ; un nouveau part de la dernière vue de son dossier, puis n'en dépend plus", () => {

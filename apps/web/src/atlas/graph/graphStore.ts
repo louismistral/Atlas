@@ -11,7 +11,6 @@ import { resolvePrimaryEnvironmentHttpUrl } from "../../environments/primary/tar
 import { resolveStorage } from "../../lib/storage";
 import { useProject, useQuietThreadShell } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
-import { type SortedFolder, sortFolder } from "./families";
 import {
   buildGraph,
   DEFAULT_GRAPH_FILTERS,
@@ -19,6 +18,7 @@ import {
   type GraphNode,
   type GraphView,
 } from "./graph";
+import { type GraphData, readScan } from "./links";
 
 /** Point du graphe au centre du panneau, et zoom. */
 export interface GraphCamera {
@@ -36,7 +36,7 @@ export interface GraphPane {
   readonly folder: string;
 }
 interface GraphRead {
-  readonly scan: (Omit<GraphScan, "tree"> & { readonly tree: SortedFolder }) | null;
+  readonly scan: GraphData | null;
   readonly failed: boolean;
 }
 const NOT_READ: GraphRead = { scan: null, failed: false };
@@ -61,12 +61,13 @@ export const useGraphStore = create<GraphStore>()(
     }),
     {
       name: "atlas:graph",
-      version: 2,
-      // Version 1 : d'autres familles. Les filtres repartent de zéro, le reste est gardé.
-      migrate: (saved) => ({
-        ...(saved as Pick<GraphStore, "lastFolder" | "lastSession">),
-        filters: DEFAULT_GRAPH_FILTERS,
-      }),
+      version: 3,
+      // Version 1 : d'autres familles, les filtres repartent de zéro. Version 2 : sans les liens.
+      migrate: (saved, version) => {
+        const kept = saved as Pick<GraphStore, "filters" | "lastFolder" | "lastSession">;
+        const filters = { ...DEFAULT_GRAPH_FILTERS, ...(version === 2 && kept.filters) };
+        return { ...kept, filters };
+      },
       storage: createJSONStorage(() =>
         resolveStorage(typeof window === "undefined" ? undefined : window.localStorage),
       ),
@@ -78,7 +79,7 @@ export const useGraphStore = create<GraphStore>()(
 export const useGraphRead = (folder: string) =>
   useGraphStore((state) => state.reads[folder]) ?? NOT_READ;
 
-const viewKey = ({ id, folder }: GraphPane) => `${id}:${folder}`;
+export const viewKey = ({ id, folder }: GraphPane) => `${id}:${folder}`;
 const savedView = (state: GraphStore, pane: GraphPane) =>
   state.views[viewKey(pane)] ?? state.views[pane.folder];
 const newView = (filters: GraphFilters): GraphPaneView => ({
@@ -100,8 +101,13 @@ export function updateGraphView(pane: GraphPane, change: Partial<GraphPaneView> 
     return { views: { ...state.views, [viewKey(pane)]: view, [pane.folder]: view } };
   });
 }
-export function setGraphFilters(pane: GraphPane, change: Partial<GraphFilters>) {
-  updateGraphView(pane, { ...change, camera: null });
+/** `camera` : le cadrage à garder quand le changement ne déplace pas les points. */
+export function setGraphFilters(
+  pane: GraphPane,
+  change: Partial<GraphFilters>,
+  camera: GraphCamera | null = null,
+) {
+  updateGraphView(pane, { ...change, camera });
   useGraphStore.setState((state) => ({ filters: { ...state.filters, ...change } }));
 }
 
@@ -176,25 +182,41 @@ async function graphRequest(route: string, path: string, init?: RequestInit) {
   });
 }
 
-const latestLoad = new Map<string, symbol>();
+let loads = 0;
+/** Par dossier : le numéro de la dernière lecture affichée, et son texte. */
+const applied = new Map<string, { readonly load: number; readonly text: string | null }>();
 export async function loadGraph(root: string) {
-  const load = Symbol(root);
-  latestLoad.set(root, load);
-  const scan = await graphRequest("/api/atlas/graph", root)
-    .then(async (response) => {
-      if (!response.ok) return null;
-      const scan = (await response.json()) as GraphScan;
-      // Rangé une fois ici : le graphe est recalculé à chaque déplacement.
-      return { ...scan, tree: sortFolder(scan.tree, root) };
-    })
+  loads += 1;
+  const load = loads;
+  const text = await graphRequest("/api/atlas/graph", root)
+    .then((response) => (response.ok ? response.text() : null))
     .catch(() => null);
-  if (latestLoad.get(root) !== load) return;
+  const last = applied.get(root);
+  if (last && last.load > load) return;
+  applied.set(root, { load, text });
+  // Rien n'a changé : le graphe ne bouge pas.
+  if (last && last.text === text) return;
+  const scan = text === null ? null : readScan(JSON.parse(text) as GraphScan, root);
   useGraphStore.setState(({ reads }) => ({
     reads: {
       ...reads,
       [root]: scan ? { scan, failed: false } : { scan: reads[root]?.scan ?? null, failed: true },
     },
   }));
+}
+
+const RETRY_MS = 10_000;
+/** Relit le dossier dès qu'un de ses markdown change, jusqu'à `signal`. */
+export async function followGraph(root: string, signal: AbortSignal) {
+  while (!signal.aborted) {
+    const status = await graphRequest("/api/atlas/graph/changes", root, { signal }).then(
+      (response) => response.status,
+      () => 0,
+    );
+    if (status === 200) void loadGraph(root);
+    else if (status !== 204 && !signal.aborted)
+      await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+  }
 }
 
 /** Ouvre le fichier dans son logiciel, par l'explorateur Windows. */

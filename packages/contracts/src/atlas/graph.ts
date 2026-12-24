@@ -5,12 +5,24 @@ export type GraphFolder = readonly [
   folders: ReadonlyArray<GraphFolder>,
   files: ReadonlyArray<string>,
 ];
+/** Ce que les markdown d'un dossier citent. */
+export interface GraphLinks {
+  /**
+   * Du fichier qui cite au fichier cité. Chemins depuis le dossier, avec `/` ; absolu quand le fichier cité est
+   * hors du dossier ; `notion:…` pour une page Notion.
+   */
+  readonly links: ReadonlyArray<readonly [from: string, to: string]>;
+  readonly notion: Readonly<Record<string, { readonly url: string; readonly title: string }>>;
+  /** Liens écrits comme des liens qui ne mènent à aucun fichier. */
+  readonly broken: number;
+}
 export interface GraphScan {
   readonly tree: GraphFolder;
   /** Noms des dossiers techniques rencontrés et sautés. */
   readonly hidden: ReadonlyArray<string>;
   readonly unreadable: number;
   readonly truncated: boolean;
+  readonly links: GraphLinks;
 }
 
 /** Extension en minuscules, point compris ; vide pour `Makefile` ou `.gitignore`. */
@@ -18,6 +30,10 @@ export function graphExtension(name: string): string {
   const dot = name.lastIndexOf(".");
   return dot <= 0 ? "" : name.slice(dot).toLowerCase();
 }
+
+export const graphIsMarkdown = (name: string) => /\.mdx?$/i.test(name);
+/** Le dossier de Louis au-dessus duquel le graphe ne remonte pas, et d'où part un lien vers un autre projet. */
+export const GRAPH_SECOND_BRAIN = "00 - Second Brain";
 
 // Un double-clic dans Windows exécute un script : seuls des fichiers qu'un logiciel affiche passent.
 const OPENS_OUTSIDE = new Set(

@@ -45,6 +45,7 @@ import {
 import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { resolveShortcutCommand, shortcutLabelForCommand } from "../../keybindings";
 import { cn } from "../../lib/utils";
+import { readLocalApi } from "../../localApi";
 import {
   type RightPanelSurface,
   selectThreadRightPanelState,
@@ -63,6 +64,7 @@ import {
   buildGraph,
   childFolder,
   filterCounts,
+  type GraphNode,
   parentFolder,
   pathFromTop,
   topFolder,
@@ -70,6 +72,7 @@ import {
 import { GraphCanvas } from "./GraphCanvas";
 import {
   folderName,
+  followGraph,
   GRAPH_PANEL,
   type GraphPane,
   loadGraph,
@@ -81,6 +84,9 @@ import {
   useGraphView,
   useLastSessionFolder,
 } from "./graphStore";
+import { folderEdges, isElsewhere } from "./links";
+import { LinksCanvas, NothingHere } from "./LinksCanvas";
+import type { GraphForces } from "./simulation";
 
 const NO_ENVIRONMENT = EnvironmentId.make("none");
 const DEPTHS = [
@@ -89,6 +95,25 @@ const DEPTHS = [
   { value: 3, label: "3" },
   { value: 4, label: "4" },
   { value: 99, label: "All" },
+];
+
+const DIRECTIONS = [
+  { value: "links", label: "Links", hint: "What the file links to" },
+  { value: "backlinks", label: "Backlinks", hint: "What links to the file" },
+  { value: "both", label: "Both", hint: "Links and backlinks of the file" },
+] as const;
+/** Les mêmes réglages qu'Obsidian, avec les mêmes bornes. */
+const FORCES: ReadonlyArray<{
+  id: keyof GraphForces;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+}> = [
+  { id: "center", label: "Center force", min: 0, max: 1, step: 0.05 },
+  { id: "repel", label: "Repel force", min: 0, max: 20, step: 1 },
+  { id: "link", label: "Link force", min: 0, max: 1, step: 0.05 },
+  { id: "distance", label: "Link distance", min: 30, max: 500, step: 10 },
 ];
 
 // Trois teintes au plus restent distinctes pour tout le monde ; le reste se distingue par sa forme.
@@ -107,6 +132,14 @@ const toggled = <Value,>(values: ReadonlyArray<Value>, value: Value) =>
   values.includes(value) ? values.filter((entry) => entry !== value) : [...values, value];
 
 const nothing = () => undefined;
+
+const sliderStyle = (value: number, { min, max }: { min: number; max: number }) => {
+  const part = (value - min) / (max - min);
+  return {
+    "--settings-slider-progress": `${part * 100}%`,
+    "--settings-slider-fill-offset": `${0.5 - part}rem`,
+  } as CSSProperties;
+};
 
 /** Un graphe dans une zone de la fenêtre : mêmes boutons et même panneau latéral qu'une session. */
 export default function AtlasGraphPane(
@@ -232,7 +265,7 @@ export default function AtlasGraphPane(
               key={folder}
               pane={pane}
               up={parentFolder(folder, projects)}
-              fromTop={pathFromTop(top, folder)}
+              top={top}
               panelRef={panelRef}
               shown={shown}
             />
@@ -287,9 +320,14 @@ function ReadFolder({ root }: { readonly root: string }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lit le disque
   useEffect(() => {
     const read = () => void loadGraph(root);
+    const stop = new AbortController();
+    void followGraph(root, stop.signal);
     read();
     window.addEventListener("focus", read);
-    return () => window.removeEventListener("focus", read);
+    return () => {
+      stop.abort();
+      window.removeEventListener("focus", read);
+    };
   }, [root]);
   return null;
 }
@@ -298,16 +336,28 @@ function GraphOfFolder(props: {
   readonly pane: GraphPane;
   /** Le dossier du dessus ; null : on est tout en haut. */
   readonly up: string | null;
-  readonly fromTop: string;
+  readonly top: string;
   readonly panelRef: ScopedThreadRef;
   readonly shown: RightPanelSurface | null;
 }) {
-  const { pane, up, fromTop, panelRef, shown } = props;
+  const { pane, up, top, panelRef, shown } = props;
   const { id, folder: root } = pane;
+  const fromTop = pathFromTop(top, root);
+  // Les fichiers ouverts partent du plus haut dossier ; plus haut encore, T3 les montre sans les modifier.
+  const slashedTop = `${top.replaceAll("\\", "/").replace(/\/$/, "")}/`;
+  const openedPath = ({ path }: GraphNode) =>
+    !isElsewhere(path)
+      ? fromTop + path
+      : path.toLowerCase().startsWith(slashedTop.toLowerCase())
+        ? path.slice(slashedTop.length)
+        : path;
+  const opened = shown?.kind === "file" ? shown.relativePath : null;
   const selected =
-    shown?.kind === "file" && shown.relativePath.startsWith(fromTop)
-      ? shown.relativePath.slice(fromTop.length)
-      : null;
+    opened === null || (opened.startsWith(fromTop) && !isElsewhere(opened))
+      ? (opened?.slice(fromTop.length) ?? null)
+      : isElsewhere(opened)
+        ? opened
+        : slashedTop + opened;
   const view = useGraphView(pane);
   const { scan, failed } = useGraphRead(root);
   const sessionFolder = useLastSessionFolder();
@@ -315,28 +365,43 @@ function GraphOfFolder(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- à l'ouverture, le graphe prend sa propre vue au lieu de suivre un autre graphe du même dossier
   useEffect(() => updateGraphView({ id, folder: root }), [id, root]);
 
-  const nodes = scan ? buildGraph(scan.tree, view) : [];
-  const counts = scan ? filterCounts(scan.tree, view) : null;
+  const byLinks = view.mode === "links";
+  const nodes = scan && !byLinks ? buildGraph(scan.tree, view) : [];
+  const edges = scan && !byLinks && view.showLinks ? folderEdges(scan, nodes, view) : [];
+  const counts = scan ? filterCounts((byLinks ? scan.linked : scan.files).values(), view) : null;
   const divisions = GRAPH_DIVISIONS.filter(
     ({ id: division, family }) => view.families.includes(family) && counts?.divisions.has(division),
   );
   const extensions = [...(counts?.extensions ?? [])].toSorted((a, b) => b[1] - a[1]);
 
-  const select = (path: string) => {
-    const node = nodes.find((entry) => entry.kind === "file" && entry.path === path);
+  const select = (node: GraphNode) => {
+    if (node.url !== undefined) {
+      const failed = () =>
+        toastManager.add({ type: "error", title: `Unable to open ${node.name}` });
+      void readLocalApi()?.shell.openExternal(node.url).catch(failed);
+      return;
+    }
     // Le panneau qui s'ouvre prend de la place au graphe : le point cliqué revient au centre du reste.
-    if (view.camera && node && shown === null)
+    if (view.camera && shown === null)
       updateGraphView(pane, { camera: { ...view.camera, x: node.x, y: node.y } });
-    useRightPanelStore.getState().openFile(panelRef, fromTop + path, undefined, "preview");
+    useRightPanelStore.getState().openFile(panelRef, openedPath(node), undefined, "preview");
   };
   const center = (path: string) => {
     const folder = path ? childFolder(root, path) : up;
     if (folder !== null) void navigate({ to: "/graph", search: { folder } });
   };
   const openOutside = (path: string) =>
-    void openGraphFile(`${root}/${path}`).then((done) => {
+    void openGraphFile(isElsewhere(path) ? path : `${root}/${path}`).then((done) => {
       if (!done) toastManager.add({ type: "error", title: `Unable to open ${path}` });
     });
+
+  const canvas = {
+    pane,
+    selected,
+    onSelect: select,
+    onOpenOutside: openOutside,
+    onCenter: center,
+  };
 
   if (!scan || !counts)
     return (
@@ -358,30 +423,82 @@ function GraphOfFolder(props: {
     failed && "Could not reread the folder: this is the last version read.",
     scan.truncated && "Folder too large: part of it is not shown.",
     scan.unreadable > 0 && `${scan.unreadable} folders could not be read.`,
+    scan.links.broken > 0 &&
+      (byLinks || view.showLinks) &&
+      `${scan.links.broken.toLocaleString("en-US")} links lead to no file`,
     scan.hidden.length > 0 && `Not shown: ${scan.hidden.join(", ")}`,
   ].filter((note) => note !== false);
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="flex shrink-0 flex-col gap-1.5 border-b border-border/60 px-3 py-2">
-        <div className="flex flex-wrap items-center gap-1.5">
-          {GRAPH_FAMILIES.map(({ id, label }) => (
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          <ToggleGroup
+            aria-label="What places the files"
+            value={[view.mode]}
+            onValueChange={([mode]) => {
+              if (mode === "folders" || mode === "links") setGraphFilters(pane, { mode });
+            }}
+          >
+            <ToggleGroupItem value="folders">By folder</ToggleGroupItem>
+            <ToggleGroupItem value="links">By link</ToggleGroupItem>
+          </ToggleGroup>
+          {byLinks ? null : (
             <Toggle
-              key={id}
               variant="outline"
               size="xs"
-              pressed={view.families.includes(id)}
-              onPressedChange={() =>
-                setGraphFilters(pane, { families: toggled(view.families, id) })
-              }
+              pressed={view.showLinks}
+              onPressedChange={(showLinks) => setGraphFilters(pane, { showLinks }, view.camera)}
             >
-              <span
-                className={cn("size-2", SWATCHES[id], !view.families.includes(id) && "opacity-40")}
-              />
-              <span className="text-xs">{label}</span>
-              <Count value={counts.families.get(id) ?? 0} />
+              <span className="text-xs">Show links</span>
             </Toggle>
-          ))}
+          )}
+          {byLinks || view.showLinks ? (
+            <ToggleGroup
+              aria-label="Links of the file"
+              value={[view.direction]}
+              onValueChange={([value]) => {
+                const direction = DIRECTIONS.find((entry) => entry.value === value)?.value;
+                if (direction) setGraphFilters(pane, { direction }, view.camera);
+              }}
+            >
+              {DIRECTIONS.map(({ value, label, hint }) => (
+                <SharedTooltipTrigger
+                  key={value}
+                  render={<ToggleGroupItem value={value} />}
+                  label={hint}
+                  side="bottom"
+                >
+                  {label}
+                </SharedTooltipTrigger>
+              ))}
+            </ToggleGroup>
+          ) : null}
+          {byLinks
+            ? FORCES.map(({ id: force, label, ...range }) => (
+                <label
+                  key={force}
+                  className="flex items-center gap-1.5 text-xs text-muted-foreground"
+                >
+                  {label}
+                  <input
+                    type="range"
+                    className="settings-slider w-20"
+                    {...range}
+                    value={view.forces[force]}
+                    style={sliderStyle(view.forces[force], range)}
+                    onChange={(event) =>
+                      setGraphFilters(
+                        pane,
+                        { forces: { ...view.forces, [force]: Number(event.currentTarget.value) } },
+                        view.camera,
+                      )
+                    }
+                  />
+                  <span className="w-7 tabular-nums">{view.forces[force]}</span>
+                </label>
+              ))
+            : null}
           <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
             {sessionFolder !== null && !sameFolder(sessionFolder, root) ? (
               <SharedTooltipTrigger
@@ -400,22 +517,26 @@ function GraphOfFolder(props: {
                 Switch project
               </SharedTooltipTrigger>
             ) : null}
-            <span className="text-xs text-muted-foreground">Depth</span>
-            <ToggleGroup
-              aria-label="Levels opened"
-              value={[String(view.depth)]}
-              onValueChange={([value]) => {
-                if (value === undefined) return;
-                setGraphFilters(pane, { depth: Number(value) });
-                updateGraphView(pane, { toggled: {}, camera: null });
-              }}
-            >
-              {DEPTHS.map(({ value, label }) => (
-                <ToggleGroupItem key={value} value={String(value)}>
-                  {label}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
+            {byLinks ? null : (
+              <>
+                <span className="text-xs text-muted-foreground">Depth</span>
+                <ToggleGroup
+                  aria-label="Levels opened"
+                  value={[String(view.depth)]}
+                  onValueChange={([value]) => {
+                    if (value === undefined) return;
+                    setGraphFilters(pane, { depth: Number(value) });
+                    updateGraphView(pane, { toggled: {}, camera: null });
+                  }}
+                >
+                  {DEPTHS.map(({ value, label }) => (
+                    <ToggleGroupItem key={value} value={String(value)}>
+                      {label}
+                    </ToggleGroupItem>
+                  ))}
+                </ToggleGroup>
+              </>
+            )}
             <FileSurfaceAction
               label="Show the whole graph"
               onPress={() => updateGraphView(pane, { camera: null })}
@@ -426,6 +547,45 @@ function GraphOfFolder(props: {
               <RefreshCwIcon className="size-3.5" />
             </FileSurfaceAction>
           </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {GRAPH_FAMILIES.map(({ id, label }) => (
+            <Toggle
+              key={id}
+              variant="outline"
+              size="xs"
+              pressed={view.families.includes(id)}
+              onPressedChange={() =>
+                setGraphFilters(pane, { families: toggled(view.families, id) })
+              }
+            >
+              <span
+                className={cn("size-2", SWATCHES[id], !view.families.includes(id) && "opacity-40")}
+              />
+              <span className="text-xs">{label}</span>
+              <Count value={counts.families.get(id) ?? 0} />
+            </Toggle>
+          ))}
+          {byLinks ? (
+            <Toggle
+              variant="outline"
+              size="xs"
+              pressed={view.notion}
+              onPressedChange={(notion) => setGraphFilters(pane, { notion })}
+            >
+              <span
+                aria-hidden
+                className={cn(
+                  "flex size-3 items-center justify-center rounded-xs border border-current text-4xs leading-none font-bold",
+                  !view.notion && "opacity-40",
+                )}
+              >
+                N
+              </span>
+              <span className="text-xs">Notion</span>
+              <Count value={Object.keys(scan.links.notion).length} />
+            </Toggle>
+          ) : null}
         </div>
         {divisions.length > 0 ? (
           <div className="flex flex-wrap gap-1">
@@ -471,21 +631,20 @@ function GraphOfFolder(props: {
         ) : null}
       </div>
       <div className="relative flex min-h-0 min-w-0 flex-1">
-        <GraphCanvas
-          pane={pane}
-          nodes={nodes}
-          selected={selected}
-          onSelect={select}
-          onOpenOutside={openOutside}
-          onCenter={center}
-        />
-        {nodes.length === 1 ? (
-          <p className="pointer-events-none absolute inset-x-0 top-6 text-center text-sm text-muted-foreground">
-            {counts.families.size === 0
-              ? "This folder is empty. Open a session of a project, then choose Switch project."
-              : "No file here for these filters."}
-          </p>
-        ) : null}
+        {byLinks ? (
+          <LinksCanvas data={scan} {...canvas} />
+        ) : (
+          <>
+            <GraphCanvas nodes={nodes} edges={edges} {...canvas} />
+            {nodes.length === 1 ? (
+              <NothingHere>
+                {counts.families.size === 0
+                  ? "This folder is empty. Open a session of a project, then choose Switch project."
+                  : "No file here for these filters."}
+              </NothingHere>
+            ) : null}
+          </>
+        )}
       </div>
       {notes.length > 0 ? (
         <p className="shrink-0 truncate border-t border-border/60 px-3 py-1 text-2xs text-muted-foreground">
