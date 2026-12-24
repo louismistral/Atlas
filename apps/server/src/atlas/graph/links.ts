@@ -12,7 +12,7 @@ import {
   graphIsMarkdown,
 } from "@t3tools/contracts";
 
-import { TECHNICAL_FOLDERS } from "./scan.ts";
+import { scanFolder, TECHNICAL_FOLDERS } from "./scan.ts";
 
 const FILES_AT_ONCE = 64;
 const MAX_BYTES = 2_000_000;
@@ -120,6 +120,12 @@ async function citationsOf(path: string): Promise<Citations | null> {
 const slashed = (path: string) => path.replaceAll("\\", "/").replace(/\/$/, "");
 const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 
+const isFile = (path: string) =>
+  NodeFSP.stat(path).then(
+    (stat) => stat.isFile(),
+    () => false,
+  );
+
 /** Le chemin cité, sans numéro de ligne ; null : ce n'est pas un chemin de fichier. */
 function citedPath(target: string) {
   const path = target
@@ -153,10 +159,7 @@ function createResolver(root: string, files: ReadonlyArray<string>) {
     const key = path.toLowerCase();
     let found = outside.get(key);
     if (!found) {
-      found = NodeFSP.stat(path).then(
-        (stat) => (stat.isFile() ? path : null),
-        () => null,
-      );
+      found = isFile(path).then((exists) => (exists ? path : null));
       outside.set(key, found);
     }
     return found;
@@ -209,14 +212,46 @@ function createResolver(root: string, files: ReadonlyArray<string>) {
   };
 }
 
-export async function readLinks(folder: string, tree: GraphFolder): Promise<GraphLinks> {
-  const root = slashed(folder);
+function listFiles(tree: GraphFolder) {
   const files: string[] = [];
   const collect = ([, folders, names]: GraphFolder, prefix: string) => {
     for (const name of names) files.push(prefix + name);
     for (const child of folders) collect(child, `${prefix}${child[0]}/`);
   };
   collect(tree, "");
+  return files;
+}
+
+/** Le fichier où mène `[[target]]` écrit dans un fichier de `folder`, comme dans le graphe ; chemin complet. */
+export async function findLinked(folder: string, target: string): Promise<string | null> {
+  const parts = slashed(folder).split("/");
+  const cited = citedPath(target);
+  if (cited === null) return null;
+  const brain = parts.indexOf(GRAPH_SECOND_BRAIN);
+  const topLength = brain === -1 ? 1 : brain + 1;
+  for (const wanted of [cited, `${cited}.md`]) {
+    const places = /^(?:[a-z]:)?\//i.test(wanted)
+      ? [wanted]
+      : parts.slice(topLength - 1).map((_, up) => {
+          return `${parts.slice(0, parts.length - up).join("/")}/${wanted}`;
+        });
+    for (const place of places) {
+      const path = slashed(NodePath.normalize(place));
+      if (await isFile(path)) return path;
+    }
+  }
+  // Un nom seul, comme dans Obsidian : il faut voir tous les fichiers.
+  if (brain === -1) return null;
+  const top = parts.slice(0, topLength).join("/");
+  const files = listFiles((await scanFolder(top)).tree);
+  const from = [...parts.slice(topLength), "x"].join("/");
+  const found = await createResolver(top, files)(from, { target, explicit: true });
+  return found && (/^(?:[a-z]:)?\//i.test(found) ? found : `${top}/${found}`);
+}
+
+export async function readLinks(folder: string, tree: GraphFolder): Promise<GraphLinks> {
+  const root = slashed(folder);
+  const files = listFiles(tree);
   const resolve = createResolver(root, files);
 
   const links: Array<readonly [string, string]> = [];

@@ -21,6 +21,7 @@ import {
   sanitizeChatHast,
 } from "@t3tools/shared/markdownHast";
 
+import { splitNoteLinks } from "../atlas/graph/noteLinks"; // [Atlas] A35 : [[liens]] entre fichiers
 import { rehypeChipPunctuation } from "../components/chat/markdownChipPunctuation";
 import { rehypeHeadingIds } from "../components/chat/markdownFragments";
 import { rehypeTextDirection } from "../components/chat/markdownTextDirection";
@@ -764,6 +765,14 @@ const link = (href: string, label: string, properties: Element["properties"] = {
 
 /** Links in text: absolute file paths (remarkLinkAbsoluteFilePaths), then a change request's references. */
 function linkText(value: string, walk: Walk): ElementContent[] | null {
+  // [Atlas] A35 : [[liens]] entre fichiers
+  const notes = splitNoteLinks(value);
+  if (notes)
+    return notes.flatMap((part) =>
+      typeof part === "string"
+        ? (linkText(part, walk) ?? [{ type: "text", value: part }])
+        : [link(part.href, part.label)],
+    );
   let parts: ElementContent[] = [];
   let offset = 0;
   for (const { index, path } of absoluteFilePathMatches(value)) {
@@ -1437,7 +1446,8 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     autolinkBoundaries: true,
     // CommonMark's flanking rules leave `**文本。**后续` unclosed; this lets CJK emphasis close.
     cjk: true,
-    singleTilde: !extensions.userMessage,
+    // [Atlas] A35 : deux [[~/liens]] ne barrent pas le texte entre eux
+    singleTilde: !extensions.userMessage && !text.includes("[[~/"),
     leadingWhitespace: extensions.leadingWhitespace === true,
     windowsPaths: true,
     codeMeta: true,

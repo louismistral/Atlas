@@ -228,6 +228,8 @@ import type { Element as HastElement } from "hast";
 import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
+import { NoteLink } from "../atlas/graph/NoteLink"; // [Atlas] A35 : [[liens]] entre fichiers
+import { noteLinkTarget } from "../atlas/graph/noteLinks"; // [Atlas] A35 : [[liens]] entre fichiers
 import { wrapSpacedWindowsPathDestinations } from "../atlas/markdown/spacedPaths"; // [Atlas] A33 : chemins Windows avec espaces
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
 import { MarkdownTable } from "./chat/MarkdownTable";
@@ -1463,6 +1465,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
     const trailing = after !== undefined && CITATION_ENDS_BLOCK.test(text.slice(after));
     if (citation) {
       return <AssistantCitationEmbed citation={citation} leading={leading} trailing={trailing} />;
+    }
+    // [Atlas] A35 : [[liens]] entre fichiers
+    const note = noteLinkTarget(href);
+    if (note !== null) {
+      return (
+        <NoteLink target={note} from={imageBaseDir ?? cwd} cwd={cwd} threadRef={threadRef}>
+          {children}
+        </NoteLink>
+      );
     }
     const threadLink = href ? parseChatThreadLinkHref(href, environmentId) : null;
     if (threadLink) {

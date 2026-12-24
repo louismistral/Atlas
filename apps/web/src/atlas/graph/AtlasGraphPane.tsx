@@ -98,9 +98,13 @@ const DEPTHS = [
 ];
 
 const DIRECTIONS = [
-  { value: "links", label: "Links", hint: "What the file links to" },
-  { value: "backlinks", label: "Backlinks", hint: "What links to the file" },
-  { value: "both", label: "Both", hint: "Links and backlinks of the file" },
+  {
+    value: "links",
+    label: "Links",
+    hint: "Everything you reach from the center by following links",
+  },
+  { value: "backlinks", label: "Backlinks", hint: "Everything that leads to the center" },
+  { value: "both", label: "Both", hint: "Every link" },
 ] as const;
 /** Les mêmes réglages qu'Obsidian, avec les mêmes bornes. */
 const FORCES: ReadonlyArray<{
@@ -455,7 +459,7 @@ function GraphOfFolder(props: {
           )}
           {byLinks || view.showLinks ? (
             <ToggleGroup
-              aria-label="Links of the file"
+              aria-label="Links shown"
               value={[view.direction]}
               onValueChange={([value]) => {
                 const direction = DIRECTIONS.find((entry) => entry.value === value)?.value;
@@ -526,7 +530,6 @@ function GraphOfFolder(props: {
                   onValueChange={([value]) => {
                     if (value === undefined) return;
                     setGraphFilters(pane, { depth: Number(value) });
-                    updateGraphView(pane, { toggled: {}, camera: null });
                   }}
                 >
                   {DEPTHS.map(({ value, label }) => (

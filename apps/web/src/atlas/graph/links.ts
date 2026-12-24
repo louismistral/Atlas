@@ -2,7 +2,7 @@
 // En mode Folders ils se dessinent par-dessus l'arbre. Logique pure.
 import { graphIsMarkdown, type GraphScan } from "@t3tools/contracts";
 import { type GraphFile, type SortedFolder, sortFolder } from "./families";
-import { type FileFilters, type GraphNode, isShown } from "./graph";
+import { type FileFilters, type GraphFilters, type GraphNode, isShown } from "./graph";
 import type { GraphEdge } from "./simulation";
 
 /** Un dossier lu, rangé une fois : le graphe est recalculé à chaque déplacement. */
@@ -37,7 +37,7 @@ export function readScan(scan: GraphScan, folder: string): GraphData {
 }
 
 /** Un trait par paire de points ; `both` quand chacun cite l'autre. */
-function joinEdges(pairs: Iterable<readonly [from: number, to: number]>): GraphEdge[] {
+export function joinEdges(pairs: Iterable<readonly [from: number, to: number]>): GraphEdge[] {
   const edges = new Map<string, GraphEdge>();
   for (const [from, to] of pairs) {
     if (from === to) continue;
@@ -46,6 +46,25 @@ function joinEdges(pairs: Iterable<readonly [from: number, to: number]>): GraphE
     else if (!edges.has(`${from} ${to}`)) edges.set(`${from} ${to}`, { from, to, both: false });
   }
   return [...edges.values()];
+}
+
+/** De lien en lien, à partir de `start` : ce qu'on atteint (`links`), ce qui y mène (`backlinks`), ou tout. */
+export function followLinks<Point>(
+  links: ReadonlyArray<readonly [from: Point, to: Point]>,
+  start: Point,
+  direction: GraphFilters["direction"],
+) {
+  if (direction === "both") return links;
+  const [near, far] = direction === "links" ? ([0, 1] as const) : ([1, 0] as const);
+  const next = new Map<Point, Point[]>();
+  for (const pair of links) {
+    const known = next.get(pair[near]);
+    if (known) known.push(pair[far]);
+    else next.set(pair[near], [pair[far]]);
+  }
+  const reached = new Set([start]);
+  for (const point of reached) for (const other of next.get(point) ?? []) reached.add(other);
+  return links.filter((pair) => reached.has(pair[near]));
 }
 
 /** Le graphe des liens, avant que les forces le placent. `main` : le numéro du fichier au centre, ou -1. */
@@ -66,7 +85,8 @@ export function linkGraph(data: GraphData, view: FileFilters & { readonly notion
     ...Object.keys(notion).filter((id) => cited.has(id)),
   ];
   const numbers = new Map(paths.map((path, index) => [path, index]));
-  const edges = joinEdges(shown.map(([from, to]) => [numbers.get(from)!, numbers.get(to)!]));
+  const pairs = shown.map(([from, to]) => [numbers.get(from)!, numbers.get(to)!] as const);
+  const edges = joinEdges(pairs);
   const degrees = paths.map(() => 0);
   for (const { from, to } of edges) {
     degrees[from]! += 1;
@@ -101,7 +121,7 @@ export function linkGraph(data: GraphData, view: FileFilters & { readonly notion
       ...(page && { url: page.url }),
     };
   });
-  return { nodes, edges, main };
+  return { nodes, edges, links: pairs, main };
 }
 
 /** Le premier markdown du dossier, le moins profond ; un `CLAUDE.md` d'abord. */
@@ -120,12 +140,14 @@ function mainFile(paths: ReadonlyArray<string>) {
 export function folderEdges(
   data: GraphData,
   nodes: ReadonlyArray<GraphNode>,
-  view: FileFilters,
+  view: FileFilters & Pick<GraphFilters, "direction">,
 ): GraphEdge[] {
   const numbers = new Map(nodes.map(({ kind, path }, index) => [`${kind}:${path}`, index]));
-  const pointOf = (path: string) => {
+  const passes = (path: string) => {
     const file = data.files.get(path);
-    if (!file || !isShown(file, view)) return undefined;
+    return file !== undefined && isShown(file, view);
+  };
+  const pointOf = (path: string) => {
     let found = numbers.get(`file:${path}`);
     for (let folder = path; found === undefined && folder !== "";) {
       folder = folderOf(folder);
@@ -133,8 +155,10 @@ export function folderEdges(
     }
     return found;
   };
+  const links = data.links.links.filter(([from, to]) => passes(from) && passes(to));
+  const paths = [...data.files.keys()].filter(passes);
   return joinEdges(
-    data.links.links.flatMap(([from, to]) => {
+    followLinks(links, paths[mainFile(paths)] ?? "", view.direction).flatMap(([from, to]) => {
       const pair = [pointOf(from), pointOf(to)] as const;
       return pair[0] === undefined || pair[1] === undefined ? [] : [[pair[0], pair[1]] as const];
     }),

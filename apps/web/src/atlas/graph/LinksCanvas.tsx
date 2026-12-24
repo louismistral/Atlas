@@ -4,8 +4,8 @@ import { type ComponentProps, useEffect, useState } from "react";
 import type { GraphNode } from "./graph";
 import { GraphCanvas } from "./GraphCanvas";
 import { type GraphPane, useGraphView, viewKey } from "./graphStore";
-import { type GraphData, linkGraph } from "./links";
-import { createSimulation, type GraphEdge } from "./simulation";
+import { followLinks, type GraphData, joinEdges, linkGraph } from "./links";
+import { createSimulation } from "./simulation";
 
 /** Temps de calcul avant le premier dessin : le graphe apparaît déjà presque en place. */
 const HEAD_START_MS = 250;
@@ -21,7 +21,8 @@ function usePlacedGraph(pane: GraphPane, data: GraphData) {
   const key = viewKey(pane);
   const [placed, setPlaced] = useState<{
     nodes: ReadonlyArray<GraphNode>;
-    edges: ReadonlyArray<GraphEdge>;
+    links: ReturnType<typeof linkGraph>["links"];
+    main: number;
   } | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- une animation : les forces avancent à chaque image, jusqu'à l'équilibre
   useEffect(() => {
@@ -42,7 +43,7 @@ function usePlacedGraph(pane: GraphPane, data: GraphData) {
         return { ...node, x, y, angle: Math.atan2(y, x), radius: Math.hypot(x, y) };
       });
       places.set(key, new Map(nodes.map((node) => [node.path, node])));
-      setPlaced({ nodes, edges: graph.edges });
+      setPlaced({ nodes, links: graph.links, main: graph.main });
       if (!simulation.isCold()) frame = requestAnimationFrame(move);
     };
     const move = () => {
@@ -64,11 +65,13 @@ export function LinksCanvas({
   data,
   ...props
 }: { readonly data: GraphData } & Omit<ComponentProps<typeof GraphCanvas>, "nodes" | "edges">) {
+  const { direction } = useGraphView(props.pane);
   const placed = usePlacedGraph(props.pane, data);
+  const edges = placed ? joinEdges(followLinks(placed.links, placed.main, direction)) : [];
   if (placed === null) return null;
   return (
     <>
-      <GraphCanvas {...props} {...placed} />
+      <GraphCanvas {...props} nodes={placed.nodes} edges={edges} />
       {placed.nodes.length === 0 ? (
         <NothingHere>No file here for these filters.</NothingHere>
       ) : null}

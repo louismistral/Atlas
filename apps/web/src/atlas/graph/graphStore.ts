@@ -84,7 +84,6 @@ const savedView = (state: GraphStore, pane: GraphPane) =>
   state.views[viewKey(pane)] ?? state.views[pane.folder];
 const newView = (filters: GraphFilters): GraphPaneView => ({
   ...filters,
-  toggled: {},
   expanded: [],
   camera: null,
 });
@@ -111,25 +110,14 @@ export function setGraphFilters(
   useGraphStore.setState((state) => ({ filters: { ...state.filters, ...change } }));
 }
 
-/** Ouvre ou ferme un dossier, ou déplie sa bulle, sans que le point cliqué bouge à l'écran. */
-export function changeGraphFolder(
-  pane: GraphPane,
-  node: GraphNode,
-  camera: GraphCamera,
-  change: "toggle" | "expand",
-) {
+/** Déplie la bulle « +N » d'un dossier, sans que ce dossier bouge à l'écran. */
+export function expandGraphFolder(pane: GraphPane, node: GraphNode, camera: GraphCamera) {
   const state = useGraphStore.getState();
   const view = savedView(state, pane);
   const scan = state.reads[pane.folder]?.scan;
   if (!view || !scan) return;
   const { path } = node;
-  const next =
-    change === "expand"
-      ? { toggled: view.toggled, expanded: [...view.expanded, path] }
-      : {
-          toggled: { ...view.toggled, [path]: !node.open },
-          expanded: view.expanded.filter((entry) => entry !== path),
-        };
+  const next = { expanded: [...view.expanded, path] };
   const moved = buildGraph(scan.tree, { ...view, ...next }).find(
     (entry) => entry.kind === "folder" && entry.path === path,
   );
@@ -170,10 +158,14 @@ export function useFolderToOpen() {
   return useLastSessionFolder() ?? lastFolder;
 }
 
-async function graphRequest(route: string, path: string, init?: RequestInit) {
+async function graphRequest(
+  route: string,
+  params: { readonly path: string; readonly target?: string },
+  init?: RequestInit,
+) {
   const token = await readDesktopPrimaryBearerToken();
   const url = new URL(resolvePrimaryEnvironmentHttpUrl(route), window.location.href);
-  url.searchParams.set("path", path);
+  for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
   return fetch(url, {
     ...init,
     headers: token ? { authorization: `Bearer ${token}` } : {},
@@ -188,7 +180,7 @@ const applied = new Map<string, { readonly load: number; readonly text: string |
 export async function loadGraph(root: string) {
   loads += 1;
   const load = loads;
-  const text = await graphRequest("/api/atlas/graph", root)
+  const text = await graphRequest("/api/atlas/graph", { path: root })
     .then((response) => (response.ok ? response.text() : null))
     .catch(() => null);
   const last = applied.get(root);
@@ -209,7 +201,7 @@ const RETRY_MS = 10_000;
 /** Relit le dossier dès qu'un de ses markdown change, jusqu'à `signal`. */
 export async function followGraph(root: string, signal: AbortSignal) {
   while (!signal.aborted) {
-    const status = await graphRequest("/api/atlas/graph/changes", root, { signal }).then(
+    const status = await graphRequest("/api/atlas/graph/changes", { path: root }, { signal }).then(
       (response) => response.status,
       () => 0,
     );
@@ -219,8 +211,14 @@ export async function followGraph(root: string, signal: AbortSignal) {
   }
 }
 
+/** Où mène `[[target]]`, écrit dans un fichier du dossier `from` ; chemin complet, avec `/`. */
+export const findLinkedFile = (from: string, target: string) =>
+  graphRequest("/api/atlas/graph/link", { path: from, target })
+    .then((response) => (response.status === 200 ? response.text() : null))
+    .catch(() => null);
+
 /** Ouvre le fichier dans son logiciel, par l'explorateur Windows. */
 export const openGraphFile = (path: string) =>
-  graphRequest("/api/atlas/graph/open", path, { method: "POST" })
+  graphRequest("/api/atlas/graph/open", { path }, { method: "POST" })
     .then((response) => response.ok)
     .catch(() => false);

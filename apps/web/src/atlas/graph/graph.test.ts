@@ -3,6 +3,7 @@
 import * as NodeFS from "node:fs";
 import type { GraphFolder, GraphScan } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
+import { wordsHast } from "../../markdown/wordsHast";
 import { sortFolder } from "./families";
 import {
   buildGraph,
@@ -15,14 +16,14 @@ import {
   topFolder,
 } from "./graph";
 import { type GraphPane, setGraphFilters, updateGraphView, useGraphStore } from "./graphStore";
-import { folderEdges, linkGraph, linkSide, readScan } from "./links";
+import { folderEdges, followLinks, linkGraph, linkSide, readScan } from "./links";
+import { noteLinkTarget, splitNoteLinks } from "./noteLinks";
 import { createSimulation } from "./simulation";
 
 const names = (count: number, extension: string) =>
   Array.from({ length: count }, (_, index) => `${index}${extension}`);
 const view = (over: Partial<GraphView> = {}): GraphView => ({
   ...DEFAULT_GRAPH_FILTERS,
-  toggled: {},
   expanded: [],
   ...over,
 });
@@ -54,10 +55,6 @@ it("montre les .md, même très profonds, et pas les dossiers qui n'en ont pas",
     "file docs/b.md 1",
     "file CLAUDE.md 1",
   ]);
-  // Fermé à la profondeur 3, puis ouvert à la main.
-  expect(shown({ toggled: { "docs/deep/deeper": true } })).toContain(
-    "folder docs/deep/deeper/last 1",
-  );
   expect(shown({ depth: 99 })).toContain("file docs/deep/deeper/last/règle.md 1");
 });
 
@@ -247,6 +244,45 @@ it("mode Folders : un lien vers un fichier d'un dossier fermé mène à ce dossi
     "b/TASKS.md > a/TASKS.md",
   ]);
   expect(drawn({ depth: 1 })).toEqual(["CLAUDE.md <> a", "b > a"]);
+  expect(drawn({ direction: "links" })).toEqual(["CLAUDE.md <> a/TASKS.md"]);
+});
+
+it("Links et Backlinks suivent les liens depuis le centre, de fichier en fichier", () => {
+  const links = ["ab", "bc", "cb", "xb", "yz"].map((pair) => [pair[0]!, pair[1]!] as const);
+  const followed = (direction: GraphView["direction"], start = "a") =>
+    followLinks(links, start, direction).map((pair) => pair.join(""));
+  expect(followed("both")).toEqual(["ab", "bc", "cb", "xb", "yz"]);
+  expect(followed("links")).toEqual(["ab", "bc", "cb"]);
+  expect(followed("backlinks")).toEqual([]);
+  expect(followed("backlinks", "c")).toEqual(["ab", "bc", "cb", "xb"]);
+});
+
+it("trouve les [[liens]] d'un texte, avec leur titre et leur section", () => {
+  const read = (text: string) =>
+    splitNoteLinks(text)?.map((part) =>
+      typeof part === "string" ? part : [noteLinkTarget(part.href), part.label],
+    );
+  expect(read("Voir [[01 - Action/TASKS.md]], [[~/.claude/é #1.md|le titre]].")).toEqual([
+    "Voir ",
+    ["01 - Action/TASKS.md", "01 - Action/TASKS.md"],
+    ", ",
+    ["~/.claude/é", "le titre"],
+    ".",
+  ]);
+  expect(read("[[a.md#En cours]]")).toEqual([["a.md", "a.md#En cours"]]);
+  expect(read("rien [ [ici]] [[]]")).toBeUndefined();
+  expect(noteLinkTarget("#section")).toBeNull();
+  // Mis en forme : deux `~` ne barrent pas le texte, et un exemple entre accents graves reste un exemple.
+  const html = JSON.stringify(
+    wordsHast("[[~/a.md]] et [[~/b.md]], `[[c.md]]`", {
+      math: false,
+      breaks: false,
+      escapeHtml: false,
+      insights: false,
+      extensions: {},
+    }),
+  );
+  expect(html.match(/#atlas-note:[^"]+/g)?.map(noteLinkTarget)).toEqual(["~/a.md", "~/b.md"]);
 });
 
 it("les forces s'arrêtent, gardent le principal au centre et ne superposent rien", () => {

@@ -6,7 +6,7 @@ import { observeResize } from "../../lib/observeResize";
 import type { GraphFamily } from "./families";
 import type { GraphFilters, GraphNode } from "./graph";
 import {
-  changeGraphFolder,
+  expandGraphFolder,
   type GraphCamera,
   type GraphPane,
   updateGraphView,
@@ -121,22 +121,17 @@ function draw(
   }
   context.globalAlpha = 1;
 
-  // Les liens du fichier survolé, sinon ouvert, sinon au centre, ressortent dans le sens choisi.
-  const watched =
-    focus === null
-      ? nodes.findIndex((node) => node.kind === "file" && node.path === selected)
-      : nodes.indexOf(focus);
-  const center = watched === -1 && byLinks ? nodes.findIndex(({ level }) => level === 0) : watched;
+  // Les liens du point survolé ressortent.
+  const watched = focus === null ? -1 : nodes.indexOf(focus);
   const near = new Set<GraphNode>();
+  const reached = new Set<GraphNode>();
   const strong: GraphEdge[] = [];
   const faint: GraphEdge[] = [];
   for (const edge of edges) {
-    const side = linkSide(edge, center);
-    const wanted =
-      side !== null &&
-      ((direction !== "backlinks" && side.link) || (direction !== "links" && side.backlink));
-    (wanted ? strong : faint).push(edge);
-    if (wanted) near.add(nodes[side.other]!);
+    const side = linkSide(edge, watched);
+    (side ? strong : faint).push(edge);
+    if (side) near.add(nodes[side.other]!);
+    reached.add(nodes[edge.from]!).add(nodes[edge.to]!);
   }
   const drawEdges = (drawn: ReadonlyArray<GraphEdge>, arrows: boolean) => {
     const lines = new Path2D();
@@ -177,7 +172,7 @@ function draw(
   context.strokeStyle = colors.link;
   context.fillStyle = colors.link;
   context.lineWidth = 1;
-  context.globalAlpha = focus ? 0.12 : 0.3;
+  context.globalAlpha = focus ? 0.12 : 0.45;
   // Par paquets : un seul tracé de milliers de traits coûte bien plus cher.
   for (let start = 0; start < faint.length; start += EDGES_AT_ONCE)
     drawEdges(faint.slice(start, start + EDGES_AT_ONCE), scale > 0.55 && !focus);
@@ -185,8 +180,11 @@ function draw(
   context.globalAlpha = 0.95;
   drawEdges(strong, true);
   context.globalAlpha = 1;
-  /** Survoler un point efface ceux qui ne lui sont pas liés. */
-  const isDim = (node: GraphNode) => byLinks && focus !== null && node !== focus && !near.has(node);
+  /** Survoler un point efface ceux qui ne lui sont pas liés ; suivre un sens, ceux qu'on n'atteint pas. */
+  const isDim = (node: GraphNode) =>
+    byLinks &&
+    node !== focus &&
+    (focus ? !near.has(node) : direction !== "both" && node.level > 0 && !reached.has(node));
 
   const fontFamily = view.getComputedStyle(canvas).fontFamily;
   const onScreen: Array<{ node: GraphNode; x: number; y: number; radius: number }> = [];
@@ -332,7 +330,6 @@ export function GraphCanvas(props: {
   const click = useRef<{
     node: GraphNode;
     timer?: ReturnType<typeof setTimeout>;
-    undo?: () => void;
   } | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [hovered, setHovered] = useState<string | null>(null);
@@ -342,6 +339,7 @@ export function GraphCanvas(props: {
   const focusIndex = hovered === null ? -1 : nodes.findIndex((node) => keyOf(node) === hovered);
   const focus = nodes[focusIndex] ?? null;
   const sides = focus ? edges.flatMap((edge) => linkSide(edge, focusIndex) ?? []) : [];
+  const count = (side: "link" | "backlink") => sides.filter((entry) => entry[side]).length;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dessine dans le canvas à chaque rendu, thème compris
   useLayoutEffect(() => {
@@ -433,7 +431,6 @@ export function GraphCanvas(props: {
       const last = click.current;
       click.current = null;
       if (last?.node.kind === "folder") {
-        last.undo?.();
         props.onCenter(last.node.path);
       } else if (last?.node.kind === "file" && graphOpensOutside(last.node.name)) {
         clearTimeout(last.timer);
@@ -454,11 +451,7 @@ export function GraphCanvas(props: {
         ),
       };
     } else if (node.kind === "more") {
-      changeGraphFolder(pane, node.parent!, camera, "expand");
-    } else if (node.level > 0) {
-      // Un double-clic défait ce que son premier clic a ouvert ou fermé.
-      click.current = { node, undo: () => updateGraphView(pane, view) };
-      changeGraphFolder(pane, node, camera, "toggle");
+      expandGraphFolder(pane, node.parent!, camera);
     }
   };
 
@@ -499,7 +492,10 @@ export function GraphCanvas(props: {
               ? ` · ${focus.count.toLocaleString("en-US")} files`
               : null}
             {sides.length > 0
-              ? ` · ${sides.filter((side) => side.link).length} links · ${sides.filter((side) => side.backlink).length} backlinks`
+              ? [
+                  view.direction === "backlinks" ? "" : ` · ${count("link")} links`,
+                  view.direction === "links" ? "" : ` · ${count("backlink")} backlinks`,
+                ].join("")
               : null}
           </span>
         </div>

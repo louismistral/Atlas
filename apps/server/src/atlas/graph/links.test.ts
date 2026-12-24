@@ -4,7 +4,7 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { expect, it } from "vite-plus/test";
-import { findCitations, readLinks, watchMarkdown } from "./links.ts";
+import { findCitations, findLinked, readLinks, watchMarkdown } from "./links.ts";
 import { scanFolder } from "./scan.ts";
 
 async function folderWith(files: Readonly<Record<string, string>>) {
@@ -85,6 +85,29 @@ it("cherche depuis le dossier du fichier, puis en remontant, puis par le nom qua
     notion: {},
     broken: 1,
   });
+});
+
+it("trouve où mène un lien cliqué, comme le graphe", async () => {
+  await using folder = await folderWith({
+    "00 - Second Brain/A/01 - Action/TASKS.md": "",
+    "00 - Second Brain/A/etsy/notes/n.md": "",
+    "00 - Second Brain/B/seul.md": "",
+    "projet/docs/a.md": "",
+  });
+  const root = folder.root.replaceAll("\\", "/");
+  const from = async (path: string, target: string) =>
+    (await findLinked(NodePath.join(folder.root, path), target))?.replace(`${root}/`, "");
+  const notes = "00 - Second Brain/A/etsy/notes";
+  expect(await from(notes, "01 - Action/TASKS.md")).toBe(
+    "00 - Second Brain/A/01 - Action/TASKS.md",
+  );
+  expect(await from(notes, "B/seul")).toBe("00 - Second Brain/B/seul.md");
+  expect(await from(notes, "seul")).toBe("00 - Second Brain/B/seul.md");
+  expect(await from(notes, "../notes/n.md")).toBe(`${notes}/n.md`);
+  expect(await from(notes, `${root}/projet/docs/a.md`)).toBe("projet/docs/a.md");
+  expect(await from("projet/docs", "docs/a.md")).toBe("projet/docs/a.md");
+  expect(await from(notes, "absent.md")).toBeUndefined();
+  expect(await findLinked(folder.root, "\\\\serveur\\partage\\x.md")).toBeNull();
 });
 
 it("ignore les chemins réseau, qui enverraient le compte Windows", async () => {

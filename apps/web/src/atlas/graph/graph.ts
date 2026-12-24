@@ -16,14 +16,12 @@ export interface GraphFilters extends FileFilters {
   readonly mode: "folders" | "links";
   /** Dessine aussi les liens par-dessus les dossiers. */
   readonly showLinks: boolean;
-  /** Les liens montrés d'un fichier : ceux qu'il cite, ceux qui le citent, ou les deux. */
+  /** Ce qu'on atteint depuis le fichier central de lien en lien, ce qui y mène, ou tout. */
   readonly direction: "links" | "backlinks" | "both";
   readonly notion: boolean;
   readonly forces: GraphForces;
 }
 export interface GraphView extends GraphFilters {
-  /** Dossiers ouverts ou fermés à la main, par chemin. */
-  readonly toggled: Readonly<Record<string, boolean>>;
   /** Dossiers dont la bulle « +N » est dépliée. */
   readonly expanded: ReadonlyArray<string>;
 }
@@ -121,7 +119,7 @@ export function buildGraph(tree: SortedFolder, view: GraphView): GraphNode[] {
   count(tree);
 
   const draft = (folder: SortedFolder, path: string, level: number): Draft => {
-    const open = view.toggled[path] ?? level < view.depth;
+    const open = level < view.depth;
     const prefix = path === "" ? "" : `${path}/`;
     const children: Draft[] = [];
     if (open) {

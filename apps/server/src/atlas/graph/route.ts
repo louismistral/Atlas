@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- chemins absolus de Windows et lancement de l'explorateur.
-// [Atlas] A35 : routes du panneau Graph. Lire un dossier et ses liens, attendre qu'un markdown y change, ouvrir un
-// fichier dans son logiciel.
+// [Atlas] A35 : routes du panneau Graph. Lire un dossier et ses liens, attendre qu'un markdown y change, trouver où
+// mène un lien, ouvrir un fichier dans son logiciel.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -19,7 +19,7 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import { authenticateRawRouteWithScope } from "../../http.ts";
 import { requestUrl } from "../../requestUrl.ts";
-import { readLinks, watchMarkdown } from "./links.ts";
+import { findLinked, readLinks, watchMarkdown } from "./links.ts";
 import { scanFolder } from "./scan.ts";
 
 const searchParam = Effect.fnUntraced(function* (name: string) {
@@ -75,6 +75,21 @@ const changesRoute = HttpRouter.add(
   }),
 );
 
+const linkRoute = HttpRouter.add(
+  "GET",
+  "/api/atlas/graph/link",
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthFilesystemReadScope);
+    const folder = yield* absolutePathParam;
+    const target = yield* searchParam("target");
+    if (folder === null) return HttpServerResponse.empty({ status: 400 });
+    const path = yield* Effect.promise(() => findLinked(folder, target).catch(() => null));
+    return path === null
+      ? HttpServerResponse.empty({ status: 404 })
+      : HttpServerResponse.text(path);
+  }),
+);
+
 async function openOutside(path: string) {
   const target = await NodeFSP.realpath(path);
   if (!graphOpensOutside(NodePath.basename(target)) || !(await NodeFSP.stat(target)).isFile())
@@ -103,4 +118,4 @@ const openRoute = HttpRouter.add(
   }),
 );
 
-export const layer = Layer.mergeAll(scanRoute, changesRoute, openRoute);
+export const layer = Layer.mergeAll(scanRoute, changesRoute, linkRoute, openRoute);
