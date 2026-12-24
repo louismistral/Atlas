@@ -60,10 +60,12 @@ import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/ser
 import { AtlasPaneButtons, InTopBar, TopBarContext } from "../panes/paneActions";
 import {
   buildGraph,
+  childFolder,
   extensionCounts,
   extensionFamily,
   GRAPH_FAMILIES,
   type GraphFamily,
+  parentFolder,
 } from "./graph";
 import { GraphCanvas } from "./GraphCanvas";
 import {
@@ -290,6 +292,7 @@ function GraphOfFolder(props: {
   const view = useGraphView(pane);
   const { scan, failed } = useGraphRead(root);
   const sessionFolder = useLastSessionFolder();
+  const projects = useProjects();
   const navigate = useNavigate();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- à l'ouverture, le graphe prend sa propre vue au lieu de suivre un autre graphe du même dossier
   useEffect(() => updateGraphView({ id, folder: root }), [id, root]);
@@ -311,6 +314,15 @@ function GraphOfFolder(props: {
     if (view.camera && node && shown === null)
       updateGraphView(pane, { camera: { ...view.camera, x: node.x, y: node.y } });
     useRightPanelStore.getState().openFile(panelRef, path, undefined, "preview");
+  };
+  const center = (path: string) => {
+    const folder = path
+      ? childFolder(root, path)
+      : parentFolder(
+          root,
+          projects.map((project) => project.workspaceRoot),
+        );
+    if (folder !== null) void navigate({ to: "/graph", search: { folder } });
   };
   const openOutside = (path: string) =>
     void openGraphFile(`${root}/${path}`).then((done) => {
@@ -433,6 +445,7 @@ function GraphOfFolder(props: {
           selected={selected}
           onSelect={select}
           onOpenOutside={openOutside}
+          onCenter={center}
         />
         {nodes.length === 1 ? (
           <p className="pointer-events-none absolute inset-x-0 top-6 text-center text-sm text-muted-foreground">

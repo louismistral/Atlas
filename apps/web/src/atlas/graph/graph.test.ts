@@ -5,10 +5,12 @@ import type { GraphFolder } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import {
   buildGraph,
+  childFolder,
   DEFAULT_GRAPH_FILTERS,
   extensionCounts,
   familyOf,
   type GraphView,
+  parentFolder,
 } from "./graph";
 import { type GraphPane, setGraphFilters, updateGraphView, useGraphStore } from "./graphStore";
 
@@ -59,6 +61,18 @@ it("trie par famille et par extension", () => {
   expect(shown({ families: ["work"] })).toEqual(["folder . 1", "file poster.psd 1"]);
   expect(shown({ hiddenExtensions: [".md"] })).toEqual(["folder . 0"]);
   expect(extensionCounts(TREE).get(".md")).toBe(3);
+});
+
+it("remonte jusqu'au second brain, ou ailleurs jusqu'au dossier d'un projet, et pas plus haut", () => {
+  const brain = "C:\\Users\\l\\Documents\\00 - Second Brain";
+  expect(parentFolder(`${brain}\\Systems\\AI System`, [])).toBe(`${brain}\\Systems`);
+  expect(parentFolder(`${brain}\\Systems\\`, [])).toBe(brain);
+  expect(parentFolder(brain, [])).toBeNull();
+  expect(parentFolder(`${brain} Temp\\x`, [])).toBeNull();
+  expect(parentFolder("D:\\jeu\\src\\ui", ["d:/jeu/"])).toBe("D:\\jeu\\src");
+  expect(parentFolder("D:\\jeu\\src", ["d:/jeu/"])).toBe("D:\\jeu");
+  expect(parentFolder("D:\\jeu", ["d:/jeu/"])).toBeNull();
+  expect(childFolder(brain, "Systems/AI System")).toBe(`${brain}\\Systems\\AI System`);
 });
 
 it("regroupe les fichiers au-delà de 99 éléments, jusqu'à ce qu'on déplie", () => {

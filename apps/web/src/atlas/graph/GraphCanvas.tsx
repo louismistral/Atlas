@@ -189,16 +189,23 @@ export function GraphCanvas(props: {
   readonly selected: string | null;
   readonly onSelect: (path: string) => void;
   readonly onOpenOutside: (path: string) => void;
+  /** Double-clic sur un dossier : il devient le centre ; `""`, le centre lui-même : on remonte. */
+  readonly onCenter: (path: string) => void;
 }) {
   const { pane, nodes, selected } = props;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const colorsRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; camera: GraphCamera; moved: boolean } | null>(null);
   const dragged = useRef(false);
-  const click = useRef<{ node: GraphNode; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const click = useRef<{
+    node: GraphNode;
+    timer?: ReturnType<typeof setTimeout>;
+    undo?: () => void;
+  } | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [hovered, setHovered] = useState<GraphNode | null>(null);
-  const camera = useGraphView(pane).camera ?? fitCamera(nodes, size.width, size.height);
+  const view = useGraphView(pane);
+  const camera = view.camera ?? fitCamera(nodes, size.width, size.height);
   const setCamera = (next: GraphCamera) => updateGraphView(pane, { camera: next });
   const focus = hovered && nodes.includes(hovered) ? hovered : null;
 
@@ -289,13 +296,18 @@ export function GraphCanvas(props: {
     if (dragged.current) return;
     if (event.detail > 1) {
       const last = click.current;
-      if (last?.node.kind !== "file" || !graphOpensOutside(last.node.name)) return;
-      clearTimeout(last.timer);
       click.current = null;
-      props.onOpenOutside(last.node.path);
+      if (last?.node.kind === "folder") {
+        last.undo?.();
+        props.onCenter(last.node.path);
+      } else if (last?.node.kind === "file" && graphOpensOutside(last.node.name)) {
+        clearTimeout(last.timer);
+        props.onOpenOutside(last.node.path);
+      }
       return;
     }
     const node = nodeAt(event);
+    click.current = node && { node };
     if (!node) return;
     if (node.kind === "file") {
       const select = () => props.onSelect(node.path);
@@ -306,6 +318,8 @@ export function GraphCanvas(props: {
     } else if (node.kind === "more") {
       changeGraphFolder(pane, node.parent!, camera, "expand");
     } else if (node.level > 0) {
+      // Un double-clic défait ce que son premier clic a ouvert ou fermé.
+      click.current = { node, undo: () => updateGraphView(pane, view) };
       changeGraphFolder(pane, node, camera, "toggle");
     }
   };

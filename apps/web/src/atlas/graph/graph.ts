@@ -65,6 +65,21 @@ export interface GraphNode {
   readonly y: number;
 }
 
+// On ne remonte pas plus haut que le second brain de Louis ou, ailleurs, que le dossier d'un projet.
+const SECOND_BRAIN = "00 - Second Brain";
+const segments = (folder: string) => folder.split(/[\\/]/).filter(Boolean);
+/** Le dossier du dessus ; null : on est tout en haut. */
+export function parentFolder(folder: string, projects: ReadonlyArray<string>) {
+  const parent = folder.replace(/[\\/]+[^\\/]*[\\/]*$/, "");
+  const path = segments(parent);
+  const inside = (project: string) =>
+    segments(project).every((name, index) => name.toLowerCase() === path[index]?.toLowerCase());
+  return path.includes(SECOND_BRAIN) || projects.some(inside) ? parent : null;
+}
+/** Un dossier du graphe, écrit comme le dossier central. */
+export const childFolder = (folder: string, path: string) =>
+  folder.includes("\\") ? `${folder}\\${path.replaceAll("/", "\\")}` : `${folder}/${path}`;
+
 const MAX_CHILDREN = 99;
 const MIN_RING_GAP = 92;
 const NODE_SPACING = 14;

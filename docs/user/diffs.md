@@ -28,7 +28,7 @@ Open files from agent file links, the file picker, or the Diff pane to read or e
 
 See how far a project goes and edit its instructions. Choose **Graph** at the top of the sidebar to show it in place of the current thread, or the graph button at the top right to open it beside your threads. The folder of your last thread is in the center, with its files and subfolders around it. The graph starts with instruction files (`.md`) only. Turn on work files, assets, code, or other files at the top.
 
-- **Folders**: Click to open or close one.
+- **Folders**: Click to open or close one. Double-click to put it in the center, or double-click the center to go up one folder. You can go up to `00 - Second Brain` or, elsewhere, to the project's folder.
 - **Files**: Click to view or edit one in the graph's side panel. Edits save to the real file, and the panel stays open while you work in a thread beside it.
 - **Other projects**: The graph keeps its folder when you change threads. Choose **Switch project** to move it to the folder of your last thread, or open a second graph.
 - **Other apps**: Double-click a work file, image, or document to open it in its Windows app. Scripts never run from the graph.
