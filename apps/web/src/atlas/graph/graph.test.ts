@@ -11,6 +11,8 @@ import {
   familyOf,
   type GraphView,
   parentFolder,
+  pathFromTop,
+  topFolder,
 } from "./graph";
 import { type GraphPane, setGraphFilters, updateGraphView, useGraphStore } from "./graphStore";
 
@@ -72,6 +74,12 @@ it("remonte jusqu'au second brain, ou ailleurs jusqu'au dossier d'un projet, et 
   expect(parentFolder("D:\\jeu\\src\\ui", ["d:/jeu/"])).toBe("D:\\jeu\\src");
   expect(parentFolder("D:\\jeu\\src", ["d:/jeu/"])).toBe("D:\\jeu");
   expect(parentFolder("D:\\jeu", ["d:/jeu/"])).toBeNull();
+  expect(parentFolder("D:", ["D:"])).toBeNull();
+  expect(topFolder(`${brain}\\Systems\\AI System`, ["C:/Users"])).toBe(brain);
+  expect(topFolder(`${brain}\\Systems\\AI System`, [])).toBe(brain);
+  expect(topFolder("E:\\seul\\x", [])).toBe("E:\\seul\\x");
+  expect(pathFromTop(brain, `${brain}\\Systems\\AI System`)).toBe("Systems/AI System/");
+  expect(pathFromTop(brain, brain)).toBe("");
   expect(childFolder(brain, "Systems/AI System")).toBe(`${brain}\\Systems\\AI System`);
 });
 

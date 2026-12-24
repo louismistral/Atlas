@@ -72,10 +72,27 @@ const segments = (folder: string) => folder.split(/[\\/]/).filter(Boolean);
 export function parentFolder(folder: string, projects: ReadonlyArray<string>) {
   const parent = folder.replace(/[\\/]+[^\\/]*[\\/]*$/, "");
   const path = segments(parent);
+  if (path.length === segments(folder).length) return null;
   const inside = (project: string) =>
     segments(project).every((name, index) => name.toLowerCase() === path[index]?.toLowerCase());
-  return path.includes(SECOND_BRAIN) || projects.some(inside) ? parent : null;
+  const allowed = segments(folder).includes(SECOND_BRAIN)
+    ? path.includes(SECOND_BRAIN)
+    : projects.some(inside);
+  return allowed ? parent : null;
 }
+/** Le plus haut dossier où l'on peut remonter : les fichiers ouverts partent de lui, quel que soit le centre. */
+export function topFolder(folder: string, projects: ReadonlyArray<string>) {
+  let top = folder;
+  for (let up = parentFolder(top, projects); up !== null; up = parentFolder(top, projects))
+    top = up;
+  return top;
+}
+/** Du plus haut dossier au dossier central, avec `/` à la fin ; vide quand c'est le même. */
+export const pathFromTop = (top: string, folder: string) =>
+  segments(folder)
+    .slice(segments(top).length)
+    .map((name) => `${name}/`)
+    .join("");
 /** Un dossier du graphe, écrit comme le dossier central. */
 export const childFolder = (folder: string, path: string) =>
   folder.includes("\\") ? `${folder}\\${path.replaceAll("/", "\\")}` : `${folder}/${path}`;

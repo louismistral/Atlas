@@ -66,6 +66,8 @@ import {
   GRAPH_FAMILIES,
   type GraphFamily,
   parentFolder,
+  pathFromTop,
+  topFolder,
 } from "./graph";
 import { GraphCanvas } from "./GraphCanvas";
 import {
@@ -121,10 +123,13 @@ export default function AtlasGraphPane(
     useQuietThreadVisibleTurnItems(thread),
     useThreadCheckpointSummaries(thread).at(-1)?.completedAt ?? null,
   );
-  // Le panneau latéral de T3, avec ses onglets, rangé sous le nom de la zone et du dossier.
+  // Le panneau latéral de T3, avec ses onglets. Ses fichiers partent du plus haut dossier : ils restent ouverts
+  // quand le centre du graphe change.
+  const projects = useProjects().map((project) => project.workspaceRoot);
+  const top = topFolder(folder, projects);
   const panelRef = scopeThreadRef(
     environmentId ?? NO_ENVIRONMENT,
-    ThreadId.make(`${GRAPH_PANEL}${pane.id}:${folder}`),
+    ThreadId.make(`${GRAPH_PANEL}${pane.id}:${top}`),
   );
   const panel = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, panelRef),
@@ -222,14 +227,21 @@ export default function AtlasGraphPane(
           <>
             {/* Relu à l'ouverture, au retour sur la fenêtre et après chaque modification de l'agent. */}
             <ReadFolder key={mutationId} root={folder} />
-            <GraphOfFolder key={folder} pane={pane} panelRef={panelRef} shown={shown} />
+            <GraphOfFolder
+              key={folder}
+              pane={pane}
+              up={parentFolder(folder, projects)}
+              fromTop={pathFromTop(top, folder)}
+              panelRef={panelRef}
+              shown={shown}
+            />
           </>
         )}
       </section>
       {shown === null ? null : (
         <GraphFiles
-          key={folder}
-          root={folder}
+          key={top}
+          root={top}
           panelRef={panelRef}
           surfaces={panel.surfaces}
           shown={shown}
@@ -283,16 +295,21 @@ function ReadFolder({ root }: { readonly root: string }) {
 
 function GraphOfFolder(props: {
   readonly pane: GraphPane;
+  /** Le dossier du dessus ; null : on est tout en haut. */
+  readonly up: string | null;
+  readonly fromTop: string;
   readonly panelRef: ScopedThreadRef;
   readonly shown: RightPanelSurface | null;
 }) {
-  const { pane, panelRef, shown } = props;
+  const { pane, up, fromTop, panelRef, shown } = props;
   const { id, folder: root } = pane;
-  const selected = shown?.kind === "file" ? shown.relativePath : null;
+  const selected =
+    shown?.kind === "file" && shown.relativePath.startsWith(fromTop)
+      ? shown.relativePath.slice(fromTop.length)
+      : null;
   const view = useGraphView(pane);
   const { scan, failed } = useGraphRead(root);
   const sessionFolder = useLastSessionFolder();
-  const projects = useProjects();
   const navigate = useNavigate();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- à l'ouverture, le graphe prend sa propre vue au lieu de suivre un autre graphe du même dossier
   useEffect(() => updateGraphView({ id, folder: root }), [id, root]);
@@ -313,15 +330,10 @@ function GraphOfFolder(props: {
     // Le panneau qui s'ouvre prend de la place au graphe : le point cliqué revient au centre du reste.
     if (view.camera && node && shown === null)
       updateGraphView(pane, { camera: { ...view.camera, x: node.x, y: node.y } });
-    useRightPanelStore.getState().openFile(panelRef, path, undefined, "preview");
+    useRightPanelStore.getState().openFile(panelRef, fromTop + path, undefined, "preview");
   };
   const center = (path: string) => {
-    const folder = path
-      ? childFolder(root, path)
-      : parentFolder(
-          root,
-          projects.map((project) => project.workspaceRoot),
-        );
+    const folder = path ? childFolder(root, path) : up;
     if (folder !== null) void navigate({ to: "/graph", search: { folder } });
   };
   const openOutside = (path: string) =>
