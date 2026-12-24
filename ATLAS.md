@@ -35,13 +35,13 @@ Ce dépôt est **Atlas**, le fork personnel de Louis de [T3 Code](https://github
 5. Intégrer **un commit par fonction** : `git switch main && git pull && git merge --squash atlas/Ax-nom && git commit -m "Ax : <fonction> — <pourquoi>"`, revérifier si `main` avait bougé, `git push origin main`, puis supprimer le worktree et la branche. Une retouche ultérieure = un commit « Ax : … » de plus, pas une nouvelle fonction.
 6. Ajouter au panneau d'aide / à la doc utilisateur si la fonction se voit (`docs/user/`, marqué).
 
-## Itérer dans l'Atlas ouvert (« mode rapide »)
+## Itérer dans l'Atlas ouvert
 
-Pour des retouches d'interface avec Louis : son Atlas, ses sessions, l'interface d'un worktree. Aucune compilation.
+Pour enchaîner des retouches d'interface avec Louis sans fermer Atlas : ses vraies sessions continuent, et sa fenêtre ne change que quand il recharge (Ctrl+R).
 
-1. Dans le worktree, en arrière-plan : `vp run dev:web -- --config ../../atlas/vite-direct.config.ts`. Donner à Louis l'adresse « Local » : Alt › View › Use Custom Frontend… › Trust and Use. Le même worktree relancé se rebranche seul tant qu'Atlas est ouvert.
-2. Modifier et vérifier (`vp exec effect-tsgo vp check <fichiers>`, tests) : rien ne change à l'écran. Puis `touch apps/web/index.html` recharge sa fenêtre sur la version finie.
-3. Un changement du serveur demande de passer par `main` et de rouvrir Atlas. View › Restore Bundled Frontend revient à l'interface compilée.
+1. Modifier dans le worktree, contrôler les fichiers touchés, puis `bash atlas/apercu.sh` (environ 15 s) : l'interface est compilée dans le worktree, et ses fichiers déposés dans l'Atlas ouvert à côté des anciens. Dire à Louis de faire Ctrl+R quand ça l'arrange.
+2. Retouche bonne : l'intégrer dans `main` (« Faire une modification »). Le prochain lancement recompile toujours depuis `main` : un aperçu jamais intégré disparaît de lui-même.
+3. Le serveur, l'app de bureau et `packages/contracts` ne passent pas par là : intégrer, puis rouvrir Atlas. Un seul aperçu à la fois : le dernier déposé gagne, donc partir de `main` à jour.
 
 ## Mettre à jour depuis T3
 
