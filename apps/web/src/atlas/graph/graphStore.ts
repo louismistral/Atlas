@@ -11,6 +11,7 @@ import { resolvePrimaryEnvironmentHttpUrl } from "../../environments/primary/tar
 import { resolveStorage } from "../../lib/storage";
 import { useProject, useQuietThreadShell } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
+import { type SortedFolder, sortFolder } from "./families";
 import {
   buildGraph,
   DEFAULT_GRAPH_FILTERS,
@@ -35,7 +36,7 @@ export interface GraphPane {
   readonly folder: string;
 }
 interface GraphRead {
-  readonly scan: GraphScan | null;
+  readonly scan: (Omit<GraphScan, "tree"> & { readonly tree: SortedFolder }) | null;
   readonly failed: boolean;
 }
 const NOT_READ: GraphRead = { scan: null, failed: false };
@@ -60,7 +61,12 @@ export const useGraphStore = create<GraphStore>()(
     }),
     {
       name: "atlas:graph",
-      version: 1,
+      version: 2,
+      // Version 1 : d'autres familles. Les filtres repartent de zéro, le reste est gardé.
+      migrate: (saved) => ({
+        ...(saved as Pick<GraphStore, "lastFolder" | "lastSession">),
+        filters: DEFAULT_GRAPH_FILTERS,
+      }),
       storage: createJSONStorage(() =>
         resolveStorage(typeof window === "undefined" ? undefined : window.localStorage),
       ),
@@ -175,7 +181,12 @@ export async function loadGraph(root: string) {
   const load = Symbol(root);
   latestLoad.set(root, load);
   const scan = await graphRequest("/api/atlas/graph", root)
-    .then(async (response) => (response.ok ? ((await response.json()) as GraphScan) : null))
+    .then(async (response) => {
+      if (!response.ok) return null;
+      const scan = (await response.json()) as GraphScan;
+      // Rangé une fois ici : le graphe est recalculé à chaque déplacement.
+      return { ...scan, tree: sortFolder(scan.tree, root) };
+    })
     .catch(() => null);
   if (latestLoad.get(root) !== load) return;
   useGraphStore.setState(({ reads }) => ({

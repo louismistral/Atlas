@@ -1,37 +1,10 @@
 // [Atlas] A35 : du dossier lu par le serveur aux points du graphe. Arbre radial : un cercle par niveau,
 // l'angle partagé selon le nombre de feuilles. Logique pure.
-import { graphExtension, type GraphFolder } from "@t3tools/contracts";
-
-export type GraphFamily = "instructions" | "work" | "assets" | "code" | "other";
-
-const EXTENSIONS: Record<Exclude<GraphFamily, "other">, string> = {
-  instructions: ".md .mdx",
-  work: ".3dm .psd .psb .ai .indd .blend .aep .prproj .drp .skp .dwg .dxf .eps",
-  assets:
-    ".png .jpg .jpeg .webp .gif .svg .ico .icns .tif .tiff .bmp .mp4 .mov .mkv .webm .mp3 .wav .m4a " +
-    ".ttf .otf .woff .woff2",
-  code:
-    ".py .ps1 .sh .bat .cmd .ts .tsx .mts .cts .js .jsx .mjs .cjs .json .jsonc .jsonl .css .html " +
-    ".yaml .yml .toml .sql .lua .swift .kt .java .c .h .cpp .hpp .m .mm .rs .go .rb .php",
-};
-export const GRAPH_FAMILIES: ReadonlyArray<{ id: GraphFamily; label: string }> = [
-  { id: "instructions", label: "Instructions" },
-  { id: "work", label: "Work" },
-  { id: "assets", label: "Assets" },
-  { id: "code", label: "Code" },
-  { id: "other", label: "Other" },
-];
-const FAMILY_BY_EXTENSION = new Map<string, GraphFamily>(
-  (Object.keys(EXTENSIONS) as Array<keyof typeof EXTENSIONS>).flatMap((family) =>
-    EXTENSIONS[family].split(" ").map((extension) => [extension, family] as const),
-  ),
-);
-export const extensionFamily = (extension: string): GraphFamily =>
-  FAMILY_BY_EXTENSION.get(extension) ?? "other";
-export const familyOf = (name: string) => extensionFamily(graphExtension(name));
+import type { GraphDivision, GraphFamily, GraphFile, SortedFolder } from "./families";
 
 export interface GraphFilters {
   readonly families: ReadonlyArray<GraphFamily>;
+  readonly hiddenDivisions: ReadonlyArray<GraphDivision>;
   readonly hiddenExtensions: ReadonlyArray<string>;
   /** Niveaux ouverts d'office. */
   readonly depth: number;
@@ -43,7 +16,8 @@ export interface GraphView extends GraphFilters {
   readonly expanded: ReadonlyArray<string>;
 }
 export const DEFAULT_GRAPH_FILTERS: GraphFilters = {
-  families: ["instructions"],
+  families: ["notes"],
+  hiddenDivisions: [],
   hiddenExtensions: [],
   depth: 3,
 };
@@ -106,15 +80,14 @@ interface Draft extends Omit<GraphNode, "parent" | "angle" | "radius" | "x" | "y
   weight: number;
 }
 
-export function buildGraph(tree: GraphFolder, view: GraphView): GraphNode[] {
-  const families = new Set(view.families);
-  const hidden = new Set(view.hiddenExtensions);
-  const visible = (name: string) => {
-    const extension = graphExtension(name);
-    return families.has(extensionFamily(extension)) && !hidden.has(extension);
-  };
-  const counts = new Map<GraphFolder, number>();
-  const count = (folder: GraphFolder): number => {
+const isOffered = ({ family, division }: GraphFile, view: GraphFilters) =>
+  view.families.includes(family) && (division === null || !view.hiddenDivisions.includes(division));
+
+export function buildGraph(tree: SortedFolder, view: GraphView): GraphNode[] {
+  const visible = (file: GraphFile) =>
+    isOffered(file, view) && !view.hiddenExtensions.includes(file.extension);
+  const counts = new Map<SortedFolder, number>();
+  const count = (folder: SortedFolder): number => {
     const total =
       folder[1].reduce((sum, child) => sum + count(child), 0) + folder[2].filter(visible).length;
     counts.set(folder, total);
@@ -122,7 +95,7 @@ export function buildGraph(tree: GraphFolder, view: GraphView): GraphNode[] {
   };
   count(tree);
 
-  const draft = (folder: GraphFolder, path: string, level: number): Draft => {
+  const draft = (folder: SortedFolder, path: string, level: number): Draft => {
     const open = view.toggled[path] ?? level < view.depth;
     const prefix = path === "" ? "" : `${path}/`;
     const children: Draft[] = [];
@@ -142,13 +115,13 @@ export function buildGraph(tree: GraphFolder, view: GraphView): GraphNode[] {
             count: files.length,
           });
       } else {
-        for (const name of files)
+        for (const { name, family } of files)
           children.push({
             ...leaf,
             kind: "file",
             path: prefix + name,
             name,
-            family: familyOf(name),
+            family,
             count: 1,
           });
       }
@@ -200,16 +173,22 @@ export function buildGraph(tree: GraphFolder, view: GraphView): GraphNode[] {
   return nodes;
 }
 
-/** Combien de fichiers par extension dans tout le dossier, triés ou non. */
-export function extensionCounts(tree: GraphFolder): ReadonlyMap<string, number> {
-  const counts = new Map<string, number>();
-  const visit = (folder: GraphFolder) => {
-    for (const name of folder[2]) {
-      const extension = graphExtension(name);
-      counts.set(extension, (counts.get(extension) ?? 0) + 1);
+/** Les trois lignes de filtres : combien de fichiers derrière chacun. */
+export function filterCounts(tree: SortedFolder, view: GraphFilters) {
+  const families = new Map<GraphFamily, number>();
+  const divisions = new Map<GraphDivision, number>();
+  /** Seulement ce que les familles et les divisions laissent passer. */
+  const extensions = new Map<string, number>();
+  const add = <Key>(counts: Map<Key, number>, key: Key) =>
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  const visit = (folder: SortedFolder) => {
+    for (const file of folder[2]) {
+      add(families, file.family);
+      if (file.division !== null) add(divisions, file.division);
+      if (isOffered(file, view)) add(extensions, file.extension);
     }
     folder[1].forEach(visit);
   };
   visit(tree);
-  return counts;
+  return { families, divisions, extensions };
 }

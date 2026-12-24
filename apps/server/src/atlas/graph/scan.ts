@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import type { GraphScan } from "@t3tools/contracts";
 
 const TECHNICAL_FOLDERS = new Set([
+  ".deps",
   ".git",
   ".next",
   ".repos",

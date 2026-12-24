@@ -3,12 +3,12 @@
 import * as NodeFS from "node:fs";
 import type { GraphFolder } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
+import { sortFolder } from "./families";
 import {
   buildGraph,
   childFolder,
   DEFAULT_GRAPH_FILTERS,
-  extensionCounts,
-  familyOf,
+  filterCounts,
   type GraphView,
   parentFolder,
   pathFromTop,
@@ -24,7 +24,7 @@ const view = (over: Partial<GraphView> = {}): GraphView => ({
   expanded: [],
   ...over,
 });
-const TREE: GraphFolder = [
+const SCANNED: GraphFolder = [
   "Projet",
   [
     ["photos", [], ["a.png"]],
@@ -32,6 +32,7 @@ const TREE: GraphFolder = [
   ],
   ["CLAUDE.md", "poster.psd", "Makefile"],
 ];
+const TREE = sortFolder(SCANNED, "C:\\Projet");
 const shown = (over?: Partial<GraphView>) =>
   buildGraph(TREE, view(over)).map((node) => `${node.kind} ${node.path || "."} ${node.count}`);
 
@@ -51,18 +52,64 @@ it("montre les .md, même très profonds, et pas les dossiers qui n'en ont pas",
   expect(shown({ depth: 99 })).toContain("file docs/deep/deeper/last/règle.md 1");
 });
 
-it("trie par famille et par extension", () => {
-  expect(["a.MD", "a.3dm", "a.png", "a.ps1", "Makefile", ".gitignore"].map(familyOf)).toEqual([
-    "instructions",
-    "work",
+const kinds = (path: string, ...files: string[]) =>
+  sortFolder(["x", [], files], path)[2].map(({ family, division }) =>
+    division === null ? family : `${family}/${division}`,
+  );
+
+it("range par famille selon l'extension, et selon le nom quand elle ne dit rien", () => {
+  expect(kinds("C:/x", "a.PDF", "a.3dm", "a.png", "a.ps1", "a.log", "Makefile")).toEqual([
+    "documents",
+    "design",
     "assets",
     "code",
-    "other",
+    "system",
     "other",
   ]);
-  expect(shown({ families: ["work"] })).toEqual(["folder . 1", "file poster.psd 1"]);
+  expect(kinds("C:/x", "README.md", "LICENSE", "license.txt", "README.webp")).toEqual([
+    "documents",
+    "documents",
+    "documents",
+    "assets",
+  ]);
+  expect(kinds("C:/x", "a.json", ".gitignore", ".env.example")).toEqual(
+    Array(3).fill("data/otherData"),
+  );
+  expect(kinds("C:/x", ".env", ".env.local", "prod.env", "a.pem")).toEqual(
+    Array(4).fill("data/secrets"),
+  );
+});
+
+it("divise les notes par leur nom et leur emplacement, même au-dessus du centre", () => {
+  const files = ["CLAUDE.md", "TASKS.md", "a.md"];
+  expect(kinds("C:/x", ...files)).toEqual([
+    "notes/instructions",
+    "notes/tracking",
+    "notes/otherNotes",
+  ]);
+  expect(kinds("C:\\p\\Skills\\atlas", ...files)).toEqual([
+    "notes/instructions",
+    "notes/skills",
+    "notes/skills",
+  ]);
+  expect(kinds("C:/p/memory", "a.md")).toEqual(["notes/memory"]);
+  // Un skill hors d'un dossier `skills` : tout ce qui est sous son SKILL.md.
+  const skill = sortFolder(["s", [["sub", [], ["b.md"]]], ["SKILL.md"]], "C:/s");
+  expect(skill[1][0]![2][0]!.division).toBe("skills");
+});
+
+it("filtre sur trois niveaux : famille, division, extension", () => {
+  expect(shown({ families: ["design"] })).toEqual(["folder . 1", "file poster.psd 1"]);
   expect(shown({ hiddenExtensions: [".md"] })).toEqual(["folder . 0"]);
-  expect(extensionCounts(TREE).get(".md")).toBe(3);
+  expect(shown({ hiddenDivisions: ["otherNotes"] })).toEqual(["folder . 1", "file CLAUDE.md 1"]);
+  const { families, divisions, extensions } = filterCounts(
+    TREE,
+    view({ hiddenDivisions: ["otherNotes"] }),
+  );
+  // Une division éteinte garde son nombre, mais ses fichiers ne comptent plus dans les extensions.
+  expect(families.get("notes")).toBe(3);
+  expect(divisions.get("otherNotes")).toBe(2);
+  expect([...extensions]).toEqual([[".md", 1]]);
 });
 
 it("remonte jusqu'au second brain, ou ailleurs jusqu'au dossier d'un projet, et pas plus haut", () => {
@@ -84,21 +131,23 @@ it("remonte jusqu'au second brain, ou ailleurs jusqu'au dossier d'un projet, et 
 });
 
 it("regroupe les fichiers au-delà de 99 éléments, jusqu'à ce qu'on déplie", () => {
-  const kinds = (count: number, expanded: string[] = []) =>
-    buildGraph(["p", [], names(count, ".md")], view({ expanded })).map((node) => node.kind);
-  expect(kinds(99)).toHaveLength(100);
-  expect(kinds(100)).toEqual(["folder", "more"]);
-  expect(kinds(100, [""])).toHaveLength(101);
+  const drawn = (count: number, expanded: string[] = []) =>
+    buildGraph(sortFolder(["p", [], names(count, ".md")], "p"), view({ expanded })).map(
+      (node) => node.kind,
+    );
+  expect(drawn(99)).toHaveLength(100);
+  expect(drawn(100)).toEqual(["folder", "more"]);
+  expect(drawn(100, [""])).toHaveLength(101);
 });
 
 it("ne superpose jamais deux points, même très nombreux ou très inégaux", () => {
   const trees: GraphFolder[] = [
-    TREE,
+    SCANNED,
     ["p", [["big", [], names(99, ".md")]], names(3, ".md")],
     ["p", names(60, "").map((name): GraphFolder => [name, [], names(40, ".md")]), []],
   ];
   for (const tree of trees) {
-    const nodes = buildGraph(tree, view({ depth: 99 }));
+    const nodes = buildGraph(sortFolder(tree, "p"), view({ depth: 99 }));
     let closest = Number.POSITIVE_INFINITY;
     nodes.forEach((a, index) => {
       for (const b of nodes.slice(index + 1))

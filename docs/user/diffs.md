@@ -26,12 +26,13 @@ Open files from agent file links, the file picker, or the Diff pane to read or e
 
 <!-- [Atlas] A35 : graphe des fichiers. -->
 
-See how far a project goes and edit its instructions. Choose **Graph** at the top of the sidebar to show it in place of the current thread, or the graph button at the top right to open it beside your threads. The folder of your last thread is in the center, with its files and subfolders around it. The graph starts with instruction files (`.md`) only. Turn on work files, assets, code, or other files at the top.
+See how far a project goes and edit its instructions. Choose **Graph** at the top of the sidebar to show it in place of the current thread, or the graph button at the top right to open it beside your threads. The folder of your last thread is in the center, with its files and subfolders around it. The graph starts with notes (`.md`) only.
 
 - **Folders**: Click to open or close one. Double-click to put it in the center, or double-click the center to go up one folder. You can go up to `00 - Second Brain` or, elsewhere, to the project's folder.
 - **Files**: Click to view or edit one in the graph's side panel. Edits save to the real file, and the panel stays open while you work in a thread beside it or change the folder in the center.
+- **Filters**: The first row turns on families: Notes, Documents, Design (files you work on in a creative app), Assets (images, video, sound, fonts), Code, Data, System, and Other. The second row divides Notes (Instructions, Skills, Memory, Tracking) and sets files that usually hold keys, like `.env`, apart as Secrets. The third row lists the extensions left. Files are sorted by name and location, not by content.
 - **Other projects**: The graph keeps its folder when you change threads. Choose **Switch project** to move it to the folder of your last thread, or open a second graph.
-- **Other apps**: Double-click a work file, image, or document to open it in its Windows app. Scripts never run from the graph.
+- **Other apps**: Double-click a design file, image, or document to open it in its Windows app. Scripts never run from the graph.
 
 The graph works on the computer that runs Atlas.
 

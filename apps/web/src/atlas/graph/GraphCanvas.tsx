@@ -3,6 +3,7 @@ import { graphOpensOutside } from "@t3tools/contracts";
 import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 
 import { observeResize } from "../../lib/observeResize";
+import type { GraphFamily } from "./families";
 import type { GraphNode } from "./graph";
 import {
   changeGraphFolder,
@@ -22,11 +23,25 @@ const COLOR_CLASSES = {
   foreground: "text-foreground",
   muted: "text-muted-foreground",
   border: "text-border",
-  instructions: "text-[#257de0] dark:text-[#338ced]",
-  work: "text-[#f47230] dark:text-[#e76624]",
-  assets: "text-[#00b894] dark:text-[#00a888]",
+  blue: "text-[#257de0] dark:text-[#338ced]",
+  orange: "text-[#f47230] dark:text-[#e76624]",
+  green: "text-[#00b894] dark:text-[#00a888]",
 } as const;
 type Colors = Record<keyof typeof COLOR_CLASSES, string>;
+/** Mêmes formes que `SWATCHES`, sur les boutons. */
+const MARKS: Record<
+  GraphFamily,
+  { color: keyof Colors; shape: "circle" | "square" | "triangle"; hollow?: true }
+> = {
+  notes: { color: "blue", shape: "circle" },
+  documents: { color: "blue", shape: "circle", hollow: true },
+  design: { color: "orange", shape: "circle" },
+  assets: { color: "green", shape: "circle" },
+  code: { color: "muted", shape: "square" },
+  data: { color: "muted", shape: "square", hollow: true },
+  system: { color: "muted", shape: "triangle" },
+  other: { color: "muted", shape: "circle", hollow: true },
+};
 
 const nodeSize = (node: GraphNode, scale: number) =>
   (node.kind === "file" ? 4.5 : node.kind === "more" ? 9 : node.level === 0 ? 12 : 5.5) *
@@ -102,21 +117,25 @@ function draw(
     const radius = nodeSize(node, scale);
     onScreen.push({ node, x, y, radius });
     if (node.kind === "file") {
-      const { family } = node;
-      if (family === "code") {
-        context.fillStyle = colors.muted;
-        context.fillRect(x - radius * 0.85, y - radius * 0.85, radius * 1.7, radius * 1.7);
-      } else if (family === "other" || family === null) {
-        circle(x, y, radius);
-        context.fillStyle = colors.background;
-        context.fill();
-        context.strokeStyle = colors.muted;
+      const { color, shape, hollow } = MARKS[node.family ?? "other"];
+      if (shape === "circle") circle(x, y, radius);
+      else {
+        context.beginPath();
+        if (shape === "square")
+          context.rect(x - radius * 0.85, y - radius * 0.85, radius * 1.7, radius * 1.7);
+        else {
+          context.moveTo(x, y - radius * 1.1);
+          context.lineTo(x + radius * 1.1, y + radius * 0.9);
+          context.lineTo(x - radius * 1.1, y + radius * 0.9);
+          context.closePath();
+        }
+      }
+      context.fillStyle = hollow ? colors.background : colors[color];
+      context.fill();
+      if (hollow) {
+        context.strokeStyle = colors[color];
         context.lineWidth = 1.4;
         context.stroke();
-      } else {
-        circle(x, y, radius);
-        context.fillStyle = colors[family];
-        context.fill();
       }
       if (node.path === selected) {
         circle(x, y, radius + 3);

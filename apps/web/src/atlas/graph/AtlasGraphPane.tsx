@@ -58,13 +58,11 @@ import {
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import { AtlasPaneButtons, InTopBar, TopBarContext } from "../panes/paneActions";
+import { GRAPH_DIVISIONS, GRAPH_FAMILIES, type GraphFamily } from "./families";
 import {
   buildGraph,
   childFolder,
-  extensionCounts,
-  extensionFamily,
-  GRAPH_FAMILIES,
-  type GraphFamily,
+  filterCounts,
   parentFolder,
   pathFromTop,
   topFolder,
@@ -93,12 +91,15 @@ const DEPTHS = [
   { value: 99, label: "All" },
 ];
 
-// Trois teintes au plus restent distinctes pour tout le monde ; code et le reste sont gris, avec une autre forme.
+// Trois teintes au plus restent distinctes pour tout le monde ; le reste se distingue par sa forme.
 const SWATCHES: Record<GraphFamily, string> = {
-  instructions: "rounded-full bg-[#257de0] dark:bg-[#338ced]",
-  work: "rounded-full bg-[#f47230] dark:bg-[#e76624]",
+  notes: "rounded-full bg-[#257de0] dark:bg-[#338ced]",
+  documents: "rounded-full border-[1.5px] border-[#257de0] dark:border-[#338ced]",
+  design: "rounded-full bg-[#f47230] dark:bg-[#e76624]",
   assets: "rounded-full bg-[#00b894] dark:bg-[#00a888]",
   code: "rounded-[1px] bg-muted-foreground",
+  data: "rounded-[1px] border-[1.5px] border-muted-foreground",
+  system: "bg-muted-foreground [clip-path:polygon(50%_0,100%_100%,0_100%)]",
   other: "rounded-full border-[1.5px] border-muted-foreground",
 };
 
@@ -315,15 +316,11 @@ function GraphOfFolder(props: {
   useEffect(() => updateGraphView({ id, folder: root }), [id, root]);
 
   const nodes = scan ? buildGraph(scan.tree, view) : [];
-  const extensions = scan ? [...extensionCounts(scan.tree)].toSorted((a, b) => b[1] - a[1]) : [];
-  const familyCount = (family: GraphFamily) =>
-    extensions.reduce(
-      (sum, [extension, count]) => (extensionFamily(extension) === family ? sum + count : sum),
-      0,
-    );
-  const offered = extensions.filter(([extension]) =>
-    view.families.includes(extensionFamily(extension)),
+  const counts = scan ? filterCounts(scan.tree, view) : null;
+  const divisions = GRAPH_DIVISIONS.filter(
+    ({ id: division, family }) => view.families.includes(family) && counts?.divisions.has(division),
   );
+  const extensions = [...(counts?.extensions ?? [])].toSorted((a, b) => b[1] - a[1]);
 
   const select = (path: string) => {
     const node = nodes.find((entry) => entry.kind === "file" && entry.path === path);
@@ -341,7 +338,7 @@ function GraphOfFolder(props: {
       if (!done) toastManager.add({ type: "error", title: `Unable to open ${path}` });
     });
 
-  if (!scan)
+  if (!scan || !counts)
     return (
       <div className="m-auto flex flex-col items-center gap-3 p-6 text-sm text-muted-foreground">
         {failed ? (
@@ -382,7 +379,7 @@ function GraphOfFolder(props: {
                 className={cn("size-2", SWATCHES[id], !view.families.includes(id) && "opacity-40")}
               />
               <span className="text-xs">{label}</span>
-              <Count value={familyCount(id)} />
+              <Count value={counts.families.get(id) ?? 0} />
             </Toggle>
           ))}
           <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5">
@@ -430,9 +427,32 @@ function GraphOfFolder(props: {
             </FileSurfaceAction>
           </div>
         </div>
-        {offered.length > 1 ? (
+        {divisions.length > 0 ? (
+          <div className="flex flex-wrap gap-1">
+            {divisions.map(({ id: division, family, label }) => {
+              const on = !view.hiddenDivisions.includes(division);
+              return (
+                <Toggle
+                  key={division}
+                  size="xs"
+                  pressed={on}
+                  onPressedChange={() =>
+                    setGraphFilters(pane, {
+                      hiddenDivisions: toggled(view.hiddenDivisions, division),
+                    })
+                  }
+                >
+                  <span className={cn("size-2", SWATCHES[family], !on && "opacity-40")} />
+                  <span className="text-xs">{label}</span>
+                  <Count value={counts.divisions.get(division) ?? 0} />
+                </Toggle>
+              );
+            })}
+          </div>
+        ) : null}
+        {extensions.length > 0 ? (
           <div className="flex max-h-15 flex-wrap gap-1 overflow-y-auto">
-            {offered.map(([extension, count]) => (
+            {extensions.map(([extension, count]) => (
               <Toggle
                 key={extension}
                 size="xs"
@@ -461,7 +481,7 @@ function GraphOfFolder(props: {
         />
         {nodes.length === 1 ? (
           <p className="pointer-events-none absolute inset-x-0 top-6 text-center text-sm text-muted-foreground">
-            {extensions.length === 0
+            {counts.families.size === 0
               ? "This folder is empty. Open a session of a project, then choose Switch project."
               : "No file here for these filters."}
           </p>
