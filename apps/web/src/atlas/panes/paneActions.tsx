@@ -14,6 +14,8 @@ export const PaneActionsContext = createContext<{
   readonly addGraph: () => void; // [Atlas] A35
   /** [Atlas] A35 : montre un fichier ou un dossier, par son chemin complet, dans le graphe ouvert ou un nouveau. */
   readonly openInGraph: (path: string, line?: number) => void;
+  /** [Atlas] A35 : écrit un lien dans la saisie de la session affichée à côté, et y met le curseur. */
+  readonly addToChat: (link: string) => void;
 } | null>(null);
 
 // La barre du haut commune des zones ; `undefined` : une seule zone, l'en-tête reste à sa place.

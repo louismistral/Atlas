@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { deriveWorkspaceMutationId } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
+import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { useNavigate } from "@tanstack/react-router";
 import {
   ArrowLeftIcon,
@@ -72,7 +73,12 @@ import {
 } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
-import { AtlasPaneButtons, InTopBar, TopBarContext } from "../panes/paneActions";
+import {
+  AtlasPaneButtons,
+  InTopBar,
+  PaneActionsContext,
+  TopBarContext,
+} from "../panes/paneActions";
 import {
   GRAPH_DIVISIONS,
   GRAPH_FAMILIES,
@@ -397,6 +403,7 @@ function GraphOfFolder(props: {
   const selected = selectedPath && (pathInside(root, selectedPath) ?? selectedPath);
   const { scan, failed } = useGraphRead(root);
   const sessionFolder = useLastSessionFolder();
+  const actions = use(PaneActionsContext);
   const navigate = useNavigate();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- à l'ouverture, le graphe prend sa propre vue au lieu de suivre un autre graphe du même dossier
   useEffect(() => updateGraphView({ id, folder: root }), [id, root]);
@@ -461,6 +468,12 @@ function GraphOfFolder(props: {
     onSelect: select,
     onOpenOutside: openOutside,
     onCenter: center,
+    onAddToChat: ({ url, name, path }: GraphNode) =>
+      actions?.addToChat(
+        url === undefined
+          ? serializeComposerFileLink(fullPath(root, path))
+          : `[${name.replace(/[[\]]/g, "")}](${url})`,
+      ),
   };
 
   if (!scan || !counts)

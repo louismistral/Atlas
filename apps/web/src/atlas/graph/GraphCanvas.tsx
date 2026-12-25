@@ -1,8 +1,10 @@
 // [Atlas] A35 : dessine le graphe et traduit les gestes : glisser, molette, clic, double-clic.
 import { graphOpensOutside } from "@t3tools/contracts";
-import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
+import { type MouseEvent, type PointerEvent, useLayoutEffect, useRef, useState } from "react";
 
+import { contextMenuSourceOf } from "../../contextMenuSource";
 import { observeResize } from "../../lib/observeResize";
+import { readLocalApi } from "../../localApi";
 import { clampScale, fitCamera, type GraphCamera, keepInPlace, zoomCamera } from "./camera";
 import type { GraphFamily } from "./families";
 import { type GraphFilters, type GraphNode, isElsewhere } from "./graph";
@@ -342,6 +344,7 @@ export function GraphCanvas(props: {
   readonly onOpenOutside: (path: string) => void;
   /** Double-clic sur un dossier : il devient le centre ; `""`, le centre lui-même : on remonte. */
   readonly onCenter: (path: string) => void;
+  readonly onAddToChat: (node: GraphNode) => void;
 }) {
   const { pane, nodes, edges, selected } = props;
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -503,6 +506,21 @@ export function GraphCanvas(props: {
       click.current = { node, timer };
     }
   };
+  const onContextMenu = (event: MouseEvent) => {
+    event.preventDefault();
+    const node = nodeAt(event);
+    if (!node || node.kind === "more") return;
+    // La lettre du raccourci vient d'A26 : la première du libellé.
+    void readLocalApi()
+      ?.contextMenu.show(
+        [{ id: "add-to-chat", label: "Add to chat" }],
+        { x: event.clientX, y: event.clientY },
+        contextMenuSourceOf(event),
+      )
+      .then((clicked) => {
+        if (clicked !== null) props.onAddToChat(node);
+      });
+  };
 
   return (
     <div ref={measure} className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -533,6 +551,7 @@ export function GraphCanvas(props: {
         }}
         onPointerLeave={() => setHovered(null)}
         onClick={onClick}
+        onContextMenu={onContextMenu}
       />
       {focus ? (
         <div className="pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-1rem)] truncate rounded-md border border-border/60 bg-popover px-2 py-1 text-xs text-popover-foreground">

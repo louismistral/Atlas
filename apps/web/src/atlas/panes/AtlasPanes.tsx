@@ -10,8 +10,9 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode, type RefOb
 
 import { BackgroundThreadContext } from "../../components/chat/backgroundThread";
 import ChatView from "../../components/ChatView";
-import { DraftId } from "../../composerDraftStore";
-import { ComposerHandleContext } from "../../composerHandleContext";
+import { toastManager } from "../../components/ui/toast";
+import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { ComposerHandleContext, useComposerHandleContext } from "../../composerHandleContext";
 import { getLocalStorageItem, useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -80,6 +81,7 @@ interface Ctx {
   readonly activate: (leaf: LeafPane, refocus: boolean) => void;
   readonly addGraph: () => void;
   readonly openInGraph: (from: LeafPane, path: string, line?: number) => void;
+  readonly addToChat: (link: string) => void;
   readonly close: (leaf: LeafPane) => void;
   readonly single: boolean;
   readonly mosaic: RefObject<HTMLDivElement | null>;
@@ -183,6 +185,36 @@ export function AtlasPanes(props: {
     setGraphCamera(pane, null);
     openInGraphPanel(panelRef, pane, path, line);
   };
+  const composer = useComposerHandleContext();
+  // La dernière session utilisée si elle est à l'écran, sinon une autre à l'écran, sinon la dernière quand même.
+  const addToChat = (link: string) => {
+    const { thread, draft } = useGraphStore.getState().lastSession;
+    const lastKey = contentKey({ thread, ...(draft !== null && { draft }) });
+    const sessions = leaves(state.root).filter((leaf) => leaf.thread ?? leaf.draft);
+    const shown = sessions.find((leaf) => contentKey(leaf) === lastKey) ?? sessions[0];
+    if (shown && shown.id === state.active) {
+      if (!composer?.current?.insertTextAtEnd(`${link} `, { ensureLeadingBoundary: true }))
+        toastManager.add({
+          type: "error",
+          title: "The chat isn't ready to accept input right now",
+        });
+      return;
+    }
+    const target = shown
+      ? shown.draft === undefined
+        ? (shown.thread as ScopedThreadRef)
+        : DraftId.make(shown.draft)
+      : (draft ?? thread);
+    if (target === null) {
+      toastManager.add({ type: "error", title: "Open a session first" });
+      return;
+    }
+    const drafts = useComposerDraftStore.getState();
+    const prompt = drafts.getComposerDraft(target)?.prompt ?? "";
+    drafts.setPrompt(target, `${prompt}${/(?:^|\s)$/.test(prompt) ? "" : " "}${link} `);
+    if (shown) activate(shown, true);
+    else toastManager.add({ type: "success", title: "Added to your last session" });
+  };
   const close = (leaf: LeafPane) => {
     const next = closePane(state, leaf.id);
     save(next);
@@ -198,6 +230,7 @@ export function AtlasPanes(props: {
     activate,
     addGraph: openGraph,
     openInGraph,
+    addToChat,
     close,
     single,
     mosaic,
@@ -456,6 +489,7 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
             split,
             addGraph: ctx.addGraph,
             openInGraph: (path, line) => ctx.openInGraph(leaf, path, line),
+            addToChat: ctx.addToChat,
           }}
         >
           {content}
