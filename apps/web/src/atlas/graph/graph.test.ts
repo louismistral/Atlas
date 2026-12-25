@@ -17,6 +17,8 @@ import {
   parentFolder,
   pathInside,
   soloFilter,
+  toggleDivision,
+  toggleFamily,
   topFolder,
 } from "./graph";
 import {
@@ -276,6 +278,24 @@ const shownFiles = (filters: GraphFilters, files: string[], path: string) =>
     .slice(1)
     .map((node) => node.name);
 
+it("une division s'allume et s'éteint avec sa famille", () => {
+  const next = (from: GraphFilters, change: Partial<GraphFilters>) => ({ ...from, ...change });
+  const files = ["CLAUDE.md", "TASKS.md", "a.md", ".env", "b.json"];
+  const names = (filters: GraphFilters) => shownFiles(filters, files, "C:/x").toSorted();
+  const start = view({ families: ["code"] });
+  const tracking = next(start, toggleDivision(start, "tracking"));
+  expect(names(tracking)).toEqual(["TASKS.md"]);
+  const two = next(tracking, toggleDivision(tracking, "instructions"));
+  expect(names(two)).toEqual(["CLAUDE.md", "TASKS.md"]);
+  // La dernière éteinte éteint la famille, qui se rallume ensuite en entier.
+  const none = next(tracking, toggleDivision(tracking, "tracking"));
+  expect(none).toEqual(start);
+  expect(names(next(none, toggleFamily(none, "notes")))).toEqual(["CLAUDE.md", "TASKS.md", "a.md"]);
+  // Isoler une division éteint celles des autres familles : elles reviennent avec leur famille.
+  const alone = next(start, soloFilter(start, { row: "divisions", id: "tracking" }, []));
+  expect(names(next(alone, toggleFamily(alone, "data")))).toEqual([".env", "TASKS.md", "b.json"]);
+});
+
 it("ne superpose jamais deux points, même très nombreux ou très inégaux", () => {
   const trees: GraphFolder[] = [
     SCANNED,
@@ -516,14 +536,15 @@ it("le cadrage : la molette zoome sous le curseur, le panneau qui s'ouvre ne dé
   expect(keepInPlace(camera, wide, narrow, far)).toEqual(
     keepInPlace(camera, wide, narrow, undefined),
   );
-  // Tout le graphe : au milieu, ou à droite de la petite arborescence quand il y a la place, quel que soit son étendue.
-  const fitted = (width: number, depth: number) => {
-    const at = fitCamera(buildGraph(TREE, view({ depth })), { width, height: 600 });
-    return Math.round(onScreen(at, center, width)[0]!);
+  // Tout le graphe : au milieu, au-dessus de la barre flottante, quelle que soit son étendue.
+  const fitted = (depth: number) => {
+    const at = fitCamera(buildGraph(TREE, view({ depth })), { width: 1000, height: 600 });
+    return onScreen(at, center, 1000).map(Math.round);
   };
-  expect([fitted(600, 1), fitted(600, 99)]).toEqual([300, 300]);
-  expect([fitted(1000, 1), fitted(1000, 99)]).toEqual([550, 550]);
-  expect([fitted(2000, 1), fitted(2000, 99)]).toEqual([1000, 1000]);
+  expect([fitted(1), fitted(99)]).toEqual([
+    [500, 274],
+    [500, 274],
+  ]);
 });
 
 it("les réglages, les bulles et le cadrage sont au graphe, pas au dossier", () => {

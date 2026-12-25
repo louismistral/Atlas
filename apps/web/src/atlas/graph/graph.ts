@@ -55,6 +55,11 @@ export const DEFAULT_GRAPH_FILTERS: GraphFilters = {
   notion: true,
   forces: { center: 1, repel: 20, link: 1, distance: 30 },
 };
+/** `max` : le bout du curseur. Au-delà, il n'y a pas de limite ; `none` est la valeur qui l'enlève. */
+export const GRAPH_LIMITS = {
+  depth: { max: 6, none: 99 },
+  bundle: { max: 300, none: 99_999 },
+} as const;
 
 export interface GraphNode {
   readonly kind: "folder" | "file" | "more" | "notion";
@@ -158,6 +163,40 @@ export const isExtensionOn = (extension: string, view: FileChoice) =>
   view.onlyExtensions?.includes(extension) ?? !view.hiddenExtensions.includes(extension);
 export const isShown = (file: GraphFile, view: FileFilters) =>
   isOffered(file, view) && isExtensionOn(file.extension, view);
+
+export const toggled = <Value>(values: ReadonlyArray<Value>, value: Value) =>
+  values.includes(value) ? values.filter((entry) => entry !== value) : [...values, value];
+const divisionsOf = (family: GraphFamily) =>
+  GRAPH_DIVISIONS.filter((division) => division.family === family).map(({ id }) => id);
+/** Rallumer une famille dont toutes les divisions sont éteintes les rallume aussi. */
+export function toggleFamily(view: FileChoice, family: GraphFamily): Partial<FileChoice> {
+  const { hiddenDivisions } = view;
+  const divisions = divisionsOf(family);
+  return {
+    families: toggled(view.families, family),
+    hiddenDivisions: divisions.every((id) => hiddenDivisions.includes(id))
+      ? hiddenDivisions.filter((id) => !divisions.includes(id))
+      : hiddenDivisions,
+  };
+}
+/** Une division s'allume seule quand sa famille était éteinte, et l'éteint avec la dernière allumée. */
+export function toggleDivision(view: FileChoice, division: GraphDivision): Partial<FileChoice> {
+  const { family } = GRAPH_DIVISIONS.find(({ id }) => id === division)!;
+  const divisions = divisionsOf(family);
+  const others = view.hiddenDivisions.filter((id) => !divisions.includes(id));
+  const families = view.families.filter((id) => id !== family);
+  const lit = toggled(
+    view.families.includes(family)
+      ? divisions.filter((id) => !view.hiddenDivisions.includes(id))
+      : [],
+    division,
+  );
+  if (lit.length === 0) return { families, hiddenDivisions: others };
+  return {
+    families: [...families, family],
+    hiddenDivisions: [...others, ...divisions.filter((id) => !lit.includes(id))],
+  };
+}
 
 const choiceOf = (view: FileChoice): FileChoice => ({
   families: view.families,

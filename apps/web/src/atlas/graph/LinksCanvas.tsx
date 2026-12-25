@@ -103,7 +103,7 @@ export function LinksCanvas({
 
 export function NothingHere({ children }: { readonly children: string }) {
   return (
-    <p className="pointer-events-none absolute inset-x-0 top-6 text-center text-sm text-muted-foreground">
+    <p className="pointer-events-none absolute inset-x-0 top-14 text-center text-sm text-muted-foreground">
       {children}
     </p>
   );

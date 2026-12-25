@@ -40,7 +40,7 @@ const COLOR_CLASSES = {
   link: "text-[#7c3aed] dark:text-[#a78bfa]",
 } as const;
 type Colors = Record<keyof typeof COLOR_CLASSES, string>;
-/** Mêmes formes que `SWATCHES`, sur les boutons. */
+/** Mêmes formes que `SWATCHES`, dans la barre flottante. */
 const MARKS: Record<
   GraphFamily,
   { color: keyof Colors; shape: "circle" | "square" | "triangle"; hollow?: true }
@@ -554,7 +554,7 @@ export function GraphCanvas(props: {
         onContextMenu={onContextMenu}
       />
       {focus ? (
-        <div className="pointer-events-none absolute bottom-2 left-2 max-w-[calc(100%-1rem)] truncate rounded-md border border-border/60 bg-popover px-2 py-1 text-xs text-popover-foreground">
+        <div className="pointer-events-none absolute bottom-15 left-2 max-w-[calc(100%-1rem)] truncate @5xl:bottom-2 @5xl:max-w-[calc(50%-9rem)] rounded-md border border-border/60 bg-popover px-2 py-1 text-xs text-popover-foreground">
           {(focus.kind === "notion" ? "" : focus.path) || focus.name}
           <span className="text-muted-foreground">
             {focus.kind === "folder" || focus.kind === "more"

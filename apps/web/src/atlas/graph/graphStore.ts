@@ -24,6 +24,7 @@ import {
   buildGraph,
   DEFAULT_GRAPH_FILTERS,
   fullPath,
+  GRAPH_LIMITS,
   type GraphFilters,
   type GraphNode,
   pathInside,
@@ -77,12 +78,14 @@ export const useGraphStore = create<GraphStore>()(
     }),
     {
       name: "atlas:graph",
-      version: 4,
-      // Version 1 : d'autres familles, les filtres repartent de zéro. Depuis, seulement des réglages en plus.
+      version: 5,
+      // Version 1 : d'autres familles, les filtres repartent de zéro. Version 5 : Group above a un
+      // curseur ; un seuil plus haut que son bout veut dire sans limite.
       migrate: (saved, version) => {
         const kept = saved as Pick<GraphStore, "filters" | "lastFolder" | "lastSession">;
         const filters = { ...DEFAULT_GRAPH_FILTERS, ...(version > 1 && kept.filters) };
-        return { ...kept, filters };
+        const { max, none } = GRAPH_LIMITS.bundle;
+        return { ...kept, filters: filters.bundle > max ? { ...filters, bundle: none } : filters };
       },
       storage: createJSONStorage(() =>
         resolveStorage(typeof window === "undefined" ? undefined : window.localStorage),

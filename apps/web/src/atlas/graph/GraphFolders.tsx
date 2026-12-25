@@ -1,10 +1,21 @@
-// [Atlas] A35 : la petite arborescence posée sur le graphe, du second brain aux projets. Un clic en fait le centre.
+// [Atlas] A35 : en haut à gauche du graphe, le projet au centre. Le survoler ouvre l'arborescence, du second brain aux
+// projets ; un clic en met un au centre.
 import type { GraphFolder } from "@t3tools/contracts";
+import { ArrowLeftRightIcon, ChevronDownIcon } from "lucide-react";
 import { useEffect } from "react";
 
+import { Button } from "../../components/ui/button";
+import {
+  Menu,
+  MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
+  MenuTrigger,
+} from "../../components/ui/menu";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { cn } from "../../lib/utils";
 import { childFolder, pathInside } from "./graph";
-import { loadFolders, useGraphStore } from "./graphStore";
+import { folderName, loadFolders, useGraphStore, useLastSessionFolder } from "./graphStore";
 
 interface Entry {
   readonly folder: string;
@@ -23,32 +34,63 @@ export function GraphFolders(props: {
 }) {
   const { top, center, onOpen } = props;
   const tree = useGraphStore((state) => state.folders[top]);
+  const sessionFolder = useLastSessionFolder();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lit le disque
   useEffect(() => void loadFolders(top), [top]);
-  if (!tree) return null;
-  const entries = listEntries(tree, top);
+  const entries = tree ? listEntries(tree, top) : [];
   // Le centre lui-même, ou le projet qui le contient.
   const current = entries.findLast(({ folder }) => pathInside(folder, center) !== null);
   return (
     <nav
       aria-label="Projects"
-      className="pointer-events-none absolute top-2 left-2 hidden max-h-[calc(100%-3rem)] max-w-52 flex-col items-start overflow-y-auto @md:flex"
+      className="absolute top-2 left-2 flex max-w-[calc(100%-1rem)] items-center rounded-lg bg-background/85"
     >
-      {entries.map((entry) => (
-        <button
-          key={entry.folder}
-          type="button"
-          aria-current={entry === current ? "location" : undefined}
-          onClick={() => onOpen(entry.folder)}
-          style={{ marginInlineStart: `${entry.level * 0.75}rem` }}
-          className={cn(
-            "pointer-events-auto max-w-full cursor-pointer truncate rounded-sm bg-background/85 px-1 text-left text-2xs leading-4.5 hover:text-foreground",
-            entry === current ? "font-medium text-foreground" : "text-muted-foreground",
-          )}
+      <Menu>
+        <MenuTrigger
+          openOnHover
+          delay={80}
+          closeDelay={150}
+          render={<Button variant="ghost" size="sm" className="min-w-0 shrink" />}
         >
-          {entry.name}
-        </button>
-      ))}
+          <span className="truncate">{current?.name ?? folderName(center)}</span>
+          <ChevronDownIcon className="size-3" />
+        </MenuTrigger>
+        <MenuPopup align="start">
+          <MenuRadioGroup value={current?.folder}>
+            {entries.map(({ folder, name, level }) => (
+              <MenuRadioItem
+                key={folder}
+                value={folder}
+                closeOnClick
+                onClick={() => onOpen(folder)}
+              >
+                <span
+                  className={cn("block truncate", level < 2 && "text-muted-foreground")}
+                  style={{ paddingInlineStart: `${level * 0.75}rem` }}
+                >
+                  {name}
+                </span>
+              </MenuRadioItem>
+            ))}
+          </MenuRadioGroup>
+        </MenuPopup>
+      </Menu>
+      {sessionFolder !== null && pathInside(sessionFolder, center) !== "" ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              variant="ghost-muted"
+              size="icon-sm"
+              aria-label={`Switch project: ${folderName(sessionFolder)}`}
+              onClick={() => onOpen(sessionFolder)}
+            />
+          }
+          label={`Switch project: ${folderName(sessionFolder)}`}
+          side="bottom"
+        >
+          <ArrowLeftRightIcon className="size-3.5" />
+        </SharedTooltipTrigger>
+      ) : null}
     </nav>
   );
 }

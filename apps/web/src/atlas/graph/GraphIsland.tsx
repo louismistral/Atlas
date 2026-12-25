@@ -1,0 +1,539 @@
+// [Atlas] A35 : la barre flottante du graphe, en bas au centre : ce qui place les fichiers, les filtres, l'affichage
+// et le cadrage. Un seul type de contrôle par besoin : segments pour un choix, coches pour plusieurs, interrupteur
+// pour oui ou non, curseur pour un nombre, icône pour une action.
+import {
+  FolderClockIcon,
+  FolderGit2Icon,
+  FolderTreeIcon,
+  Link2Icon,
+  ListFilterIcon,
+  MaximizeIcon,
+  SlidersHorizontalIcon,
+  TriangleAlertIcon,
+} from "lucide-react";
+import { type CSSProperties, type ReactNode, useRef, useState } from "react";
+
+import { FileSurfaceAction } from "../../components/files/fileSurfaceChrome";
+import { Button } from "../../components/ui/button";
+import {
+  Menu,
+  MenuCheckboxItem,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItemDetail,
+  MenuPopup,
+  MenuSeparator,
+  MenuSub,
+  MenuSubPopup,
+  MenuSubTrigger,
+  MenuTrigger,
+} from "../../components/ui/menu";
+import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
+import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
+import { Switch } from "../../components/ui/switch";
+import { ToggleGroup, ToggleGroupItem } from "../../components/ui/toggle-group";
+import { cn } from "../../lib/utils";
+import {
+  GRAPH_DIVISIONS,
+  GRAPH_FAMILIES,
+  GRAPH_PLACES,
+  type GraphFamily,
+  type GraphPlace,
+} from "./families";
+import {
+  DEFAULT_GRAPH_FILTERS,
+  filterCounts,
+  GRAPH_LIMITS,
+  type GraphFilters,
+  isExtensionOn,
+  soloFilter,
+  toggled,
+  toggleDivision,
+  toggleFamily,
+} from "./graph";
+import {
+  type GraphPane,
+  loadGraph,
+  setGraphCamera,
+  setGraphFilters,
+  updateGraphView,
+  useGraphView,
+} from "./graphStore";
+import type { GraphData } from "./links";
+import type { GraphForces } from "./simulation";
+
+// Trois teintes au plus restent distinctes pour tout le monde ; le reste se distingue par sa forme.
+const SWATCHES: Record<GraphFamily, string> = {
+  notes: "rounded-full bg-[#257de0] dark:bg-[#338ced]",
+  documents: "rounded-full border-[1.5px] border-[#257de0] dark:border-[#338ced]",
+  design: "rounded-full bg-[#f47230] dark:bg-[#e76624]",
+  assets: "rounded-full bg-[#00b894] dark:bg-[#00a888]",
+  code: "rounded-[1px] bg-muted-foreground",
+  data: "rounded-[1px] border-[1.5px] border-muted-foreground",
+  system: "bg-muted-foreground [clip-path:polygon(50%_0,100%_100%,0_100%)]",
+  other: "rounded-full border-[1.5px] border-muted-foreground",
+};
+const PLACE_ICONS: Record<GraphPlace, typeof FolderClockIcon> = {
+  temp: FolderClockIcon,
+  repos: FolderGit2Icon,
+};
+const MODES = [
+  { value: "folders", label: "By folder", Icon: FolderTreeIcon },
+  { value: "links", label: "By link", Icon: Link2Icon },
+] as const;
+const DIRECTIONS = [
+  {
+    value: "links",
+    label: "Links",
+    hint: "Everything you reach from the center by following links",
+  },
+  { value: "backlinks", label: "Backlinks", hint: "Everything that leads to the center" },
+  { value: "both", label: "Both", hint: "Every link" },
+] as const;
+const LIMITS = [
+  { id: "depth", label: "Depth", hint: "How many levels are open", off: "All" },
+  {
+    id: "bundle",
+    label: "Group above",
+    hint: "Folders with more items than this show a +N bubble",
+    off: "Off",
+  },
+] as const;
+/** Les mêmes réglages qu'Obsidian, avec les mêmes bornes. */
+const FORCES: ReadonlyArray<{
+  id: keyof GraphForces;
+  label: string;
+  min: number;
+  max: number;
+  step: number;
+}> = [
+  { id: "center", label: "Center force", min: 0, max: 1, step: 0.05 },
+  { id: "repel", label: "Repel force", min: 0, max: 20, step: 1 },
+  { id: "link", label: "Link force", min: 0, max: 1, step: 0.05 },
+  { id: "distance", label: "Link distance", min: 30, max: 500, step: 10 },
+];
+
+const number = (value: number) => value.toLocaleString("en-US");
+
+interface OneMenu {
+  readonly open: boolean;
+  readonly onOpenChange: (open: boolean) => void;
+}
+interface MenuProps {
+  readonly pane: GraphPane;
+  readonly scan: GraphData;
+  readonly menu: OneMenu;
+}
+
+export function GraphIsland({
+  pane,
+  scan,
+  failed,
+}: {
+  readonly pane: GraphPane;
+  readonly scan: GraphData;
+  /** La dernière relecture a échoué. */
+  readonly failed: boolean;
+}) {
+  const view = useGraphView(pane);
+  const [opened, setOpened] = useState<"filter" | "display" | null>(null);
+  const menu = (id: "filter" | "display"): OneMenu => ({
+    open: opened === id,
+    onOpenChange: (open) => setOpened((last) => (open ? id : last === id ? null : last)),
+  });
+  const problems = [
+    failed && "Could not reread the folder: this is the last version read.",
+    scan.truncated && "Folder too large: part of it is not shown.",
+    scan.unreadable > 0 && `${number(scan.unreadable)} folders could not be read.`,
+  ].filter((problem) => problem !== false);
+  return (
+    <div
+      role="toolbar"
+      aria-label="Graph settings"
+      className={cn(
+        "dropdown-glass absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-xl p-1 shadow-lg/10",
+        // Devant l'ombre du menu ouvert, qui l'effacerait ; et un clic suffit pour passer à l'autre menu.
+        opened !== null && "z-[131]",
+      )}
+    >
+      <ToggleGroup
+        aria-label="What places the files"
+        value={[view.mode]}
+        onValueChange={([value]) => {
+          const mode = MODES.find((entry) => entry.value === value)?.value;
+          if (mode) setGraphFilters(pane, { mode });
+        }}
+      >
+        {MODES.map(({ value, label, Icon }) => (
+          <SharedTooltipTrigger
+            key={value}
+            render={<ToggleGroupItem value={value} aria-label={label} />}
+            label={label}
+          >
+            <Icon className="size-3.5" />
+          </SharedTooltipTrigger>
+        ))}
+      </ToggleGroup>
+      <span className="mx-0.5 h-4 w-px bg-border" />
+      <FilterMenu pane={pane} scan={scan} menu={menu("filter")} />
+      <DisplayPopover pane={pane} scan={scan} menu={menu("display")} />
+      <FileSurfaceAction label="Show the whole graph" onPress={() => setGraphCamera(pane, null)}>
+        <MaximizeIcon className="size-3.5" />
+      </FileSurfaceAction>
+      {problems.length > 0 ? (
+        <SharedTooltipTrigger
+          render={
+            <Button
+              variant="ghost-warning"
+              size="icon-sm"
+              aria-label={`${problems.join(" ")} Try again`}
+              onClick={() => void loadGraph(pane.folder)}
+            />
+          }
+          label={`${problems.join(" ")} Click to try again.`}
+        >
+          <TriangleAlertIcon className="size-3.5" />
+        </SharedTooltipTrigger>
+      ) : null}
+    </div>
+  );
+}
+
+function FilterRow(props: {
+  readonly checked: boolean;
+  /** `alone` : Ctrl+clic, pour ne garder que lui. */
+  readonly onToggle: (alone: boolean) => void;
+  readonly count: number;
+  readonly nested?: boolean;
+  readonly swatch?: ReactNode;
+  readonly children: ReactNode;
+}) {
+  return (
+    <MenuCheckboxItem
+      checked={props.checked}
+      onCheckedChange={(_, { event }) =>
+        props.onToggle("ctrlKey" in event && Boolean(event.ctrlKey || event.metaKey))
+      }
+    >
+      <span className={cn("flex items-center gap-2", props.nested && "ps-8 text-muted-foreground")}>
+        {props.swatch}
+        {props.children}
+        <MenuItemDetail>{number(props.count)}</MenuItemDetail>
+      </span>
+    </MenuCheckboxItem>
+  );
+}
+const Swatch = ({ family }: { readonly family: GraphFamily }) => (
+  <span aria-hidden className={cn("size-2 shrink-0", SWATCHES[family])} />
+);
+
+function FilterMenu({ pane, scan, menu }: MenuProps) {
+  const view = useGraphView(pane);
+  const byLinks = view.mode === "links";
+  const counts = filterCounts((byLinks ? scan.linked : scan.files).values(), view);
+  // Un type sans aucun fichier ici n'encombre pas la liste.
+  const families = GRAPH_FAMILIES.filter(({ id }) => counts.families.has(id));
+  // Seule dans sa famille, une division dirait deux fois la même chose, sauf éteinte : il faut pouvoir la rallumer.
+  const present = GRAPH_DIVISIONS.filter(({ id }) => counts.divisions.has(id));
+  const divisions = present.filter(
+    ({ id, family }) =>
+      view.hiddenDivisions.includes(id) ||
+      present.some((other) => other.family === family && other.id !== id),
+  );
+  const isDivisionOn = ({ id, family }: (typeof divisions)[number]) =>
+    view.families.includes(family) && !view.hiddenDivisions.includes(id);
+  const litDivisions = divisions.filter(isDivisionOn).map(({ id }) => id);
+  const extensions = [...counts.extensions].toSorted((a, b) => b[1] - a[1]);
+  const litExtensions = extensions
+    .map(([extension]) => extension)
+    .filter((extension) => isExtensionOn(extension, view));
+  const lit = families.filter(({ id }) => view.families.includes(id));
+
+  const setFilters = (change: Partial<GraphFilters>) => setGraphFilters(pane, change);
+  /** Un clic bascule un filtre, un Ctrl+clic l'isole. */
+  const onToggle =
+    (
+      target: Parameters<typeof soloFilter>[1],
+      among: ReadonlyArray<string>,
+      toggle: () => Partial<GraphFilters>,
+    ) =>
+    (alone: boolean) =>
+      setFilters(alone ? soloFilter(view, target, among) : { before: null, ...toggle() });
+  const notionPages = Object.keys(scan.links.notion).length;
+
+  return (
+    <Menu {...menu}>
+      <SharedTooltipTrigger
+        render={
+          <MenuTrigger
+            render={
+              <Button
+                variant="ghost-muted"
+                size="sm"
+                aria-label={`Filter: ${lit.map(({ label }) => label).join(", ") || "nothing shown"}`}
+              />
+            }
+          />
+        }
+        label="Filter"
+      >
+        <ListFilterIcon className="size-3.5" />
+        <span className="flex items-center gap-1">
+          {lit.map(({ id }) => (
+            <Swatch key={id} family={id} />
+          ))}
+        </span>
+      </SharedTooltipTrigger>
+      <MenuPopup side="top" sideOffset={8} className="w-60">
+        {families.map(({ id, label }) => [
+          <FilterRow
+            key={id}
+            checked={view.families.includes(id)}
+            onToggle={onToggle({ row: "families", id }, view.families, () =>
+              toggleFamily(view, id),
+            )}
+            count={counts.families.get(id) ?? 0}
+            swatch={<Swatch family={id} />}
+          >
+            {label}
+          </FilterRow>,
+          ...divisions
+            .filter(({ family }) => family === id)
+            .map((division) => (
+              <FilterRow
+                key={division.id}
+                nested
+                checked={isDivisionOn(division)}
+                onToggle={onToggle({ row: "divisions", id: division.id }, litDivisions, () =>
+                  toggleDivision(view, division.id),
+                )}
+                count={counts.divisions.get(division.id) ?? 0}
+              >
+                {division.label}
+              </FilterRow>
+            )),
+        ])}
+        {extensions.length > 0 ? (
+          <MenuSub>
+            <MenuSubTrigger inset>
+              Extensions
+              <MenuItemDetail>
+                {litExtensions.length === extensions.length
+                  ? "All"
+                  : `${litExtensions.length} of ${extensions.length}`}
+              </MenuItemDetail>
+            </MenuSubTrigger>
+            <MenuSubPopup className="w-52">
+              {extensions.map(([extension, count]) => (
+                <FilterRow
+                  key={extension}
+                  checked={isExtensionOn(extension, view)}
+                  onToggle={onToggle({ row: "extensions", id: extension }, litExtensions, () =>
+                    view.onlyExtensions
+                      ? { onlyExtensions: toggled(view.onlyExtensions, extension) }
+                      : { hiddenExtensions: toggled(view.hiddenExtensions, extension) },
+                  )}
+                  count={count}
+                >
+                  <span className="truncate font-mono text-xs">{extension || "no extension"}</span>
+                </FilterRow>
+              ))}
+            </MenuSubPopup>
+          </MenuSub>
+        ) : null}
+        {(byLinks && notionPages > 0) || counts.places.size > 0 ? <MenuSeparator /> : null}
+        {byLinks && notionPages > 0 ? (
+          <FilterRow
+            checked={view.notion}
+            onToggle={() => setFilters({ notion: !view.notion })}
+            count={notionPages}
+            swatch={
+              <span
+                aria-hidden
+                className="flex size-3.5 items-center justify-center rounded-xs border border-current text-4xs leading-none font-bold"
+              >
+                N
+              </span>
+            }
+          >
+            Notion
+          </FilterRow>
+        ) : null}
+        {GRAPH_PLACES.filter(({ id }) => counts.places.has(id)).map(({ id, label }) => {
+          const Icon = PLACE_ICONS[id];
+          return (
+            <FilterRow
+              key={id}
+              checked={view.places.includes(id)}
+              onToggle={() => setFilters({ places: toggled(view.places, id) })}
+              count={counts.places.get(id) ?? 0}
+              swatch={<Icon className="size-3.5 text-muted-foreground" />}
+            >
+              {label}
+            </FilterRow>
+          );
+        })}
+        <MenuSeparator />
+        <MenuGroup>
+          <MenuGroupLabel>Ctrl+click to show only one</MenuGroupLabel>
+        </MenuGroup>
+      </MenuPopup>
+    </Menu>
+  );
+}
+
+function Slider(props: {
+  readonly label: string;
+  readonly value: number;
+  readonly min: number;
+  readonly max: number;
+  readonly step: number;
+  readonly onChange: (value: number) => void;
+}) {
+  const { label, value, min, max, step, onChange } = props;
+  const part = (value - min) / (max - min);
+  return (
+    <input
+      type="range"
+      aria-label={label}
+      className="settings-slider w-full min-w-0"
+      {...{ min, max, step, value }}
+      style={
+        {
+          "--settings-slider-progress": `${part * 100}%`,
+          "--settings-slider-fill-offset": `${0.5 - part}rem`,
+        } as CSSProperties
+      }
+      onChange={(event) => onChange(Number(event.currentTarget.value))}
+    />
+  );
+}
+/** Nom, curseur, valeur, interrupteur : les colonnes restent alignées d'une ligne à l'autre. */
+const SETTING = "grid h-7 items-center gap-2 text-xs";
+const SettingValue = ({ children }: { readonly children: ReactNode }) => (
+  <span className="text-end text-muted-foreground tabular-nums">{children}</span>
+);
+
+function DisplayPopover({ pane, scan, menu }: MenuProps) {
+  const view = useGraphView(pane);
+  const byLinks = view.mode === "links";
+  /** Les limites qu'un interrupteur a enlevées : le rallumer les remet. */
+  const removed = useRef<Pick<GraphFilters, "depth" | "bundle">>(DEFAULT_GRAPH_FILTERS);
+  const setLimit = (id: (typeof LIMITS)[number]["id"], value: number) => {
+    // Changer le seuil replie aussi les bulles dépliées à la main.
+    if (id === "bundle") updateGraphView(pane, { expanded: [] });
+    setGraphFilters(pane, { [id]: value });
+  };
+  const notes = [
+    scan.links.broken > 0 &&
+      (byLinks || view.showLinks) &&
+      `${number(scan.links.broken)} links lead to no file`,
+    scan.hidden.length > 0 && `Not shown: ${scan.hidden.join(", ")}`,
+  ].filter((note) => note !== false);
+  return (
+    <Popover modal {...menu}>
+      <SharedTooltipTrigger
+        render={
+          <PopoverTrigger
+            render={<Button variant="ghost-muted" size="icon-sm" aria-label="Display" />}
+          />
+        }
+        label="Display"
+      >
+        <SlidersHorizontalIcon className="size-3.5" />
+      </SharedTooltipTrigger>
+      <PopoverPopup side="top" sideOffset={8} width="md" padding="compact" aria-label="Display">
+        <div className="flex flex-col gap-1">
+          {byLinks
+            ? null
+            : LIMITS.map(({ id, label, hint, off }) => {
+                const { max, none } = GRAPH_LIMITS[id];
+                const isOn = view[id] <= max;
+                return (
+                  <div key={id} className={cn(SETTING, "grid-cols-[5.5rem_1fr_1.75rem_auto]")}>
+                    <SharedTooltipTrigger render={<span />} label={hint}>
+                      {label}
+                    </SharedTooltipTrigger>
+                    {isOn ? (
+                      <Slider
+                        label={label}
+                        value={view[id]}
+                        min={1}
+                        max={max}
+                        step={1}
+                        onChange={(value) => setLimit(id, value)}
+                      />
+                    ) : (
+                      <span />
+                    )}
+                    <SettingValue>{isOn ? view[id] : off}</SettingValue>
+                    <Switch
+                      size="sm"
+                      aria-label={`Limit: ${label}`}
+                      checked={isOn}
+                      onCheckedChange={(on) => {
+                        if (!on) removed.current = { ...removed.current, [id]: view[id] };
+                        setLimit(id, on ? removed.current[id] : none);
+                      }}
+                    />
+                  </div>
+                );
+              })}
+          {byLinks ? null : (
+            <div className={cn(SETTING, "grid-cols-[1fr_auto]")}>
+              Show links
+              <Switch
+                size="sm"
+                aria-label="Show links"
+                checked={view.showLinks}
+                onCheckedChange={(showLinks) => setGraphFilters(pane, { showLinks })}
+              />
+            </div>
+          )}
+          {byLinks || view.showLinks ? (
+            <ToggleGroup
+              aria-label="Links shown"
+              className="my-0.5 w-full *:flex-1"
+              value={[view.direction]}
+              onValueChange={([value]) => {
+                const direction = DIRECTIONS.find((entry) => entry.value === value)?.value;
+                if (direction) setGraphFilters(pane, { direction });
+              }}
+            >
+              {DIRECTIONS.map(({ value, label, hint }) => (
+                <SharedTooltipTrigger
+                  key={value}
+                  render={<ToggleGroupItem value={value} />}
+                  label={hint}
+                >
+                  {label}
+                </SharedTooltipTrigger>
+              ))}
+            </ToggleGroup>
+          ) : null}
+          {byLinks
+            ? FORCES.map(({ id, label, ...range }) => (
+                <div key={id} className={cn(SETTING, "grid-cols-[5.5rem_1fr_1.75rem]")}>
+                  {label}
+                  <Slider
+                    label={label}
+                    value={view.forces[id]}
+                    {...range}
+                    onChange={(value) =>
+                      setGraphFilters(pane, { forces: { ...view.forces, [id]: value } })
+                    }
+                  />
+                  <SettingValue>{view.forces[id]}</SettingValue>
+                </div>
+              ))
+            : null}
+          {notes.map((note) => (
+            <p key={note} className="py-0.5 text-2xs text-muted-foreground">
+              {note}
+            </p>
+          ))}
+        </div>
+      </PopoverPopup>
+    </Popover>
+  );
+}
