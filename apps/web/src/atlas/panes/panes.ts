@@ -1,6 +1,9 @@
 // [Atlas] A23 : zone des sessions divisée façon Blender. Un arbre binaire : chaque division coupe une
 // zone en deux (à droite ou en bas) ; fermer une zone rend sa place à sa voisine. Logique pure.
 
+import { extendReplacementRangeForTrailingSpace, replaceTextRange } from "../../composer-logic";
+import { leadingBoundary } from "../../lib/composerContextReferences";
+
 export interface PaneThread {
   readonly environmentId: string;
   readonly threadId: string;
@@ -223,4 +226,11 @@ export function parsePanes(text: string, thread: PaneThread | null): PanesState 
     if (all.some((leaf) => leaf.id === state.active)) return state;
   } catch {}
   return { root: { kind: "leaf", id: "main", thread }, active: "main" };
+}
+
+/** [Atlas] A35 : `text` inséré dans un brouillon comme le fait la saisie de T3, et la place du curseur derrière. */
+export function insertAt(prompt: string, at: number, text: string): { value: string; at: number } {
+  const end = extendReplacementRangeForTrailingSpace(prompt, at, text);
+  const next = replaceTextRange(prompt, at, end, `${leadingBoundary(prompt, at)}${text}`);
+  return { value: next.text, at: next.cursor };
 }

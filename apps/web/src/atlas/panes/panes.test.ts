@@ -8,6 +8,7 @@ import {
   contentKey,
   crossingSeparator,
   dragSeparator,
+  insertAt,
   leaves,
   parsePanes,
   setLeaf,
@@ -82,6 +83,15 @@ it("les séparations alignées bougent ensemble, Maj en bouge une seule, et elle
   expect(dragSeparator(state, "right", 0.7, opts)).toEqual([{ id: "right", ratio: 0.7 }]);
   expect(dragSeparator(state, "left", 0.495, opts)).toEqual([{ id: "left", ratio: 0.5 }]);
   expect(dragSeparator(state, "v", 0.25, opts)).toEqual([{ id: "v", ratio: 0.25 }]);
+});
+
+it("insère un lien à l'endroit du curseur, sans coller les mots ni doubler l'espace", () => {
+  expect(insertAt("Lis et dis-moi", 3, "[a](b) ")).toEqual({
+    value: "Lis [a](b) et dis-moi",
+    at: 11,
+  });
+  expect(insertAt("Lis  et", 4, "[a](b) ")).toEqual({ value: "Lis [a](b) et", at: 11 });
+  expect(insertAt("", 0, "[a](b) ")).toEqual({ value: "[a](b) ", at: 7 });
 });
 
 it("la vue des sessions passe par les zones", () => {

@@ -13,6 +13,7 @@ import ChatView from "../../components/ChatView";
 import { toastManager } from "../../components/ui/toast";
 import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { ComposerHandleContext, useComposerHandleContext } from "../../composerHandleContext";
+import { collapseExpandedComposerCursor } from "../../composer-logic";
 import { getLocalStorageItem, useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
@@ -40,6 +41,7 @@ import {
   type PaneContent,
   type PanesState,
   type PaneThread,
+  insertAt,
   parsePanes,
   sameThread,
   setLeaf,
@@ -85,8 +87,9 @@ interface Ctx {
   readonly close: (leaf: LeafPane) => void;
   readonly single: boolean;
   readonly mosaic: RefObject<HTMLDivElement | null>;
-  /** Vrai une fois, pour la zone dont la saisie reprend le curseur en devenant la vue active. */
-  readonly takeRefocus: (leafId: string) => boolean;
+  /** Une fois, pour la zone dont la saisie reprend le curseur en devenant la vue active (`at` : où). */
+  readonly takeRefocus: (leafId: string) => { readonly at: number | null } | null;
+  readonly keepCaret: (leaf: LeafPane) => void;
 }
 
 export function AtlasPanes(props: {
@@ -100,7 +103,9 @@ export function AtlasPanes(props: {
   const [text, setText] = useLocalStorage<string, string>("atlas:panes", "", TEXT);
   const [topBar, setTopBar] = useState<HTMLDivElement | null>(null);
   const mosaic = useRef<HTMLDivElement>(null);
-  const refocus = useRef<string | null>(null);
+  const refocus = useRef<{ readonly id: string; readonly at: number | null } | null>(null);
+  // [Atlas] A35 : où l'on écrivait en quittant une saisie. Sa vue est remplacée quand le graphe prend la main.
+  const caret = useRef<{ key: string | null; value: string; at: number } | null>(null);
   const lastRoute = useRef<string | null | undefined>(undefined);
   const { routeThread, routeDraft, routeGraph } = props;
   const state = parsePanes(text, routeThread);
@@ -152,9 +157,9 @@ export function AtlasPanes(props: {
       }),
     });
   };
-  const activate = (leaf: LeafPane, focus: boolean) => {
+  const activate = (leaf: LeafPane, focus: boolean, at: number | null = null) => {
     if (leaf.id === state.active) return;
-    refocus.current = focus ? leaf.id : null;
+    refocus.current = focus ? { id: leaf.id, at } : null;
     save({ ...state, active: leaf.id });
     open(leaf);
   };
@@ -193,7 +198,7 @@ export function AtlasPanes(props: {
     const sessions = leaves(state.root).filter((leaf) => leaf.thread ?? leaf.draft);
     const shown = sessions.find((leaf) => contentKey(leaf) === lastKey) ?? sessions[0];
     if (shown && shown.id === state.active) {
-      if (!composer?.current?.insertTextAtEnd(`${link} `, { ensureLeadingBoundary: true }))
+      if (!composer?.current?.insertTextAtCaret(`${link} `))
         toastManager.add({
           type: "error",
           title: "The chat isn't ready to accept input right now",
@@ -211,8 +216,16 @@ export function AtlasPanes(props: {
     }
     const drafts = useComposerDraftStore.getState();
     const prompt = drafts.getComposerDraft(target)?.prompt ?? "";
-    drafts.setPrompt(target, `${prompt}${/(?:^|\s)$/.test(prompt) ? "" : " "}${link} `);
-    if (shown) activate(shown, true);
+    const key = shown ? contentKey(shown) : lastKey;
+    const kept = caret.current;
+    const next = insertAt(
+      prompt,
+      kept?.key === key && kept.value === prompt ? kept.at : prompt.length,
+      `${link} `,
+    );
+    drafts.setPrompt(target, next.value);
+    caret.current = { key, ...next };
+    if (shown) activate(shown, true, collapseExpandedComposerCursor(next.value, next.at));
     else toastManager.add({ type: "success", title: "Added to your last session" });
   };
   const close = (leaf: LeafPane) => {
@@ -235,9 +248,19 @@ export function AtlasPanes(props: {
     single,
     mosaic,
     takeRefocus: (leafId) => {
-      if (refocus.current !== leafId) return false;
+      const asked = refocus.current;
+      if (asked?.id !== leafId) return null;
       refocus.current = null;
-      return true;
+      return asked;
+    },
+    keepCaret: (leaf) => {
+      const snapshot = composer?.current?.readSnapshot();
+      if (snapshot)
+        caret.current = {
+          key: contentKey(leaf),
+          value: snapshot.value,
+          at: snapshot.expandedCursor,
+        };
     },
   };
   return (
@@ -390,15 +413,20 @@ function PaneNode({ pane, ctx }: { pane: Pane; ctx: Ctx }) {
 
 function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
   const body = useRef<HTMLDivElement>(null);
+  const composer = useComposerHandleContext();
   const shell = useThreadShell(leaf.thread as ScopedThreadRef | null);
   const isActive = leaf.id === ctx.state.active;
   const showsRoute =
     isActive && (ctx.routeThread === null || sameThread(leaf.thread, ctx.routeThread));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- le clic dans la saisie d'une zone remplace sa vue : on rend le curseur à la nouvelle saisie
   useEffect(() => {
-    if (showsRoute && leaf.graph === undefined && ctx.takeRefocus(leaf.id)) {
-      body.current?.querySelector<HTMLElement>(EDITABLE)?.focus();
-    }
+    if (!showsRoute || leaf.graph !== undefined) return;
+    const asked = ctx.takeRefocus(leaf.id);
+    if (asked === null) return;
+    const { at } = asked;
+    // Une image plus tard : T3 vient de demander le curseur à la fin pour l'image suivante.
+    if (at !== null) requestAnimationFrame(() => composer?.current?.focusAt(at));
+    else body.current?.querySelector<HTMLElement>(EDITABLE)?.focus();
   });
   const split = (dir: "row" | "col") =>
     ctx.save(splitPane(ctx.state, leaf.id, dir, { split: newId(), leaf: newId() }));
@@ -480,6 +508,9 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
       <div
         ref={body}
         className="relative flex min-h-0 flex-1 flex-col"
+        onBlur={(event) => {
+          if (showsRoute && event.target.closest(EDITABLE) !== null) ctx.keepCaret(leaf);
+        }}
         onClickCapture={(event) =>
           ctx.activate(leaf, (event.target as HTMLElement).closest(EDITABLE) !== null)
         }
