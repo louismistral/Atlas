@@ -78,9 +78,9 @@ export const useGraphStore = create<GraphStore>()(
     }),
     {
       name: "atlas:graph",
-      version: 5,
+      version: 6,
       // Version 1 : d'autres familles, les filtres repartent de zéro. Version 5 : Group above a un
-      // curseur ; un seuil plus haut que son bout veut dire sans limite.
+      // curseur ; un seuil plus haut que son bout veut dire sans limite. Version 6 : `showFolders`.
       migrate: (saved, version) => {
         const kept = saved as Pick<GraphStore, "filters" | "lastFolder" | "lastSession">;
         const filters = { ...DEFAULT_GRAPH_FILTERS, ...(version > 1 && kept.filters) };

@@ -30,6 +30,13 @@ export function fitCamera(nodes: ReadonlyArray<GraphNode>, { width, height }: Si
   return { x: 0, y: ISLAND / 2 / scale, scale };
 }
 
+/** Un cadrage en route, de 0 à 1. */
+export const betweenCameras = (from: GraphCamera, to: GraphCamera, part: number): GraphCamera => ({
+  x: from.x + (to.x - from.x) * part,
+  y: from.y + (to.y - from.y) * part,
+  scale: from.scale * (to.scale / from.scale) ** part,
+});
+
 export const clampScale = (scale: number) => Math.max(SMALLEST, Math.min(LARGEST, scale));
 /** Change le zoom ; ce qui est sous `at`, à l'écran depuis le milieu du panneau, y reste. */
 export const zoomCamera = (camera: GraphCamera, scale: number, at: Point): GraphCamera => ({

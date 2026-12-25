@@ -59,6 +59,17 @@ export const GRAPH_FAMILIES: ReadonlyArray<{ id: GraphFamily; label: string }> =
   { id: "system", label: "System" },
   { id: "other", label: "Other" },
 ];
+/** Un point de couleur par famille, le même dans le graphe et dans ses menus. */
+export const FAMILY_COLORS: Record<GraphFamily, string> = {
+  notes: "text-[#257de0] dark:text-[#338ced]",
+  documents: "text-[#b3266f] dark:text-[#f9a6b5]",
+  design: "text-[#f47230] dark:text-[#e76624]",
+  assets: "text-[#00a37f] dark:text-[#00a888]",
+  code: "text-[#d4bd08] dark:text-[#d4c508]",
+  data: "text-[#3cc8ee] dark:text-[#30d6f8]",
+  system: "text-muted-foreground",
+  other: "text-[#b5b5b5] dark:text-[#5f5f5f]",
+};
 export const GRAPH_DIVISIONS: ReadonlyArray<{
   id: GraphDivision;
   family: GraphFamily;

@@ -33,6 +33,8 @@ export interface GraphFilters extends FileFilters {
   readonly bundle: number;
   /** Ce qui place les points : les dossiers, ou les liens entre les fichiers. */
   readonly mode: "folders" | "links";
+  /** Sans eux, un dossier ouvert n'est plus qu'un passage du trait. */
+  readonly showFolders: boolean;
   /** Dessine aussi les liens par-dessus les dossiers. */
   readonly showLinks: boolean;
   /** Ce qu'on atteint depuis le fichier central de lien en lien, ce qui y mène, ou tout. */
@@ -50,14 +52,15 @@ export const DEFAULT_GRAPH_FILTERS: GraphFilters = {
   depth: 3,
   bundle: 99,
   mode: "folders",
+  showFolders: true,
   showLinks: false,
   direction: "both",
   notion: true,
   forces: { center: 1, repel: 20, link: 1, distance: 30 },
 };
-/** `max` : le bout du curseur. Au-delà, il n'y a pas de limite ; `none` est la valeur qui l'enlève. */
+/** `max` : le bout du curseur ; celui de `depth` est `deepestLevel`. `none` : la valeur qui enlève la limite. */
 export const GRAPH_LIMITS = {
-  depth: { max: 6, none: 99 },
+  depth: { none: 99 },
   bundle: { max: 300, none: 99_999 },
 } as const;
 
@@ -83,6 +86,9 @@ export interface GraphNode {
   readonly degree?: number;
   /** Page Notion. */
   readonly url?: string;
+  /** Pendant un mouvement : son opacité, et s'il s'en va. */
+  readonly alpha?: number;
+  readonly leaving?: boolean;
 }
 
 // On ne remonte pas plus haut que le second brain de Louis ou, ailleurs, que le dossier d'un projet.
@@ -163,6 +169,14 @@ export const isExtensionOn = (extension: string, view: FileChoice) =>
   view.onlyExtensions?.includes(extension) ?? !view.hiddenExtensions.includes(extension);
 export const isShown = (file: GraphFile, view: FileFilters) =>
   isOffered(file, view) && isExtensionOn(file.extension, view);
+
+/** Le niveau du fichier montré le plus profond : ouvrir plus de niveaux ne montrerait rien de plus. */
+export function deepestLevel(files: ReadonlyMap<string, GraphFile>, view: FileFilters) {
+  let deepest = 1;
+  for (const [path, file] of files)
+    if (isShown(file, view)) deepest = Math.max(deepest, path.split("/").length);
+  return deepest;
+}
 
 export const toggled = <Value>(values: ReadonlyArray<Value>, value: Value) =>
   values.includes(value) ? values.filter((entry) => entry !== value) : [...values, value];
@@ -341,13 +355,20 @@ export function buildGraph(
   return nodes;
 }
 
-/** Combien de fichiers derrière chaque filtre. */
+/** `family` : la première, quand des fichiers de même extension sont dans plusieurs (`a.md`, `README.md`). */
+interface ExtensionCount {
+  readonly extension: string;
+  readonly family: GraphFamily;
+  readonly count: number;
+}
+const familyRank = (family: GraphFamily) => GRAPH_FAMILIES.findIndex(({ id }) => id === family);
+/** Combien de fichiers derrière chaque filtre ; les extensions dans l'ordre des familles. */
 export function filterCounts(files: Iterable<GraphFile>, view: FileFilters) {
   const places = new Map<GraphPlace, number>();
   const families = new Map<GraphFamily, number>();
   const divisions = new Map<GraphDivision, number>();
   /** Seulement ce que les familles et les divisions laissent passer. */
-  const extensions = new Map<string, number>();
+  const extensions = new Map<string, ExtensionCount>();
   const add = <Key>(counts: Map<Key, number>, key: Key) =>
     counts.set(key, (counts.get(key) ?? 0) + 1);
   for (const file of files) {
@@ -355,7 +376,21 @@ export function filterCounts(files: Iterable<GraphFile>, view: FileFilters) {
     if (!isPlaced(file, view)) continue;
     add(families, file.family);
     if (file.division !== null) add(divisions, file.division);
-    if (isOffered(file, view)) add(extensions, file.extension);
+    if (!isOffered(file, view)) continue;
+    const { extension, family } = file;
+    const last = extensions.get(extension) ?? { extension, family, count: 0 };
+    extensions.set(extension, {
+      extension,
+      family: familyRank(family) < familyRank(last.family) ? family : last.family,
+      count: last.count + 1,
+    });
   }
-  return { places, families, divisions, extensions };
+  return {
+    places,
+    families,
+    divisions,
+    extensions: [...extensions.values()].toSorted(
+      (a, b) => familyRank(a.family) - familyRank(b.family) || b.count - a.count,
+    ),
+  };
 }

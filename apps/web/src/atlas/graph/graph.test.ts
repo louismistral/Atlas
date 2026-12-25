@@ -9,6 +9,7 @@ import { sortFolder } from "./families";
 import {
   buildGraph,
   childFolder,
+  deepestLevel,
   DEFAULT_GRAPH_FILTERS,
   filterCounts,
   folderToShow,
@@ -30,6 +31,7 @@ import {
   useGraphStore,
 } from "./graphStore";
 import { folderEdges, followLinks, linkGraph, linkSide, missingFile, readScan } from "./links";
+import { type GraphScene, moveScene, sceneOf } from "./motion";
 import { noteLinkTarget, splitNoteLinks } from "./noteLinks";
 import { createSimulation } from "./simulation";
 import { type Trail, visit } from "./trail";
@@ -131,7 +133,67 @@ it("filtre sur trois niveaux : famille, division, extension", () => {
   // Une division éteinte garde son nombre, mais ses fichiers ne comptent plus dans les extensions.
   expect(families.get("notes")).toBe(3);
   expect(divisions.get("otherNotes")).toBe(2);
-  expect([...extensions]).toEqual([[".md", 1]]);
+  expect(extensions).toEqual([{ extension: ".md", family: "notes", count: 1 }]);
+});
+
+it("range les extensions dans l'ordre des familles, et arrête Depth au fichier le plus profond", () => {
+  const { files } = readScan(
+    { ...EMPTY_SCAN, tree: ["x", [], ["a.py", "b.py", "README.md", "a.md", "a.psd"]] },
+    "C:/x",
+  );
+  const all = view({ families: ["code", "notes", "documents", "design"] });
+  // `README.md` est un document : l'extension garde la couleur des notes.
+  expect(
+    filterCounts(files.values(), all).extensions.map(
+      ({ extension, family, count }) => `${extension} ${family} ${count}`,
+    ),
+  ).toEqual([".md notes 2", ".psd design 1", ".py code 2"]);
+  const nested = readScan({ ...EMPTY_SCAN, tree: SCANNED }, "C:/Projet").files;
+  expect(deepestLevel(nested, view())).toBe(5);
+  expect(deepestLevel(nested, view({ families: ["assets"] }))).toBe(2);
+  expect(deepestLevel(nested, view({ families: [] }))).toBe(1);
+});
+
+it("un nœud qui reste glisse, un nouveau sort de son dossier, un nœud en trop y rentre", () => {
+  const sceneIn = (folder: string, over: Partial<GraphFilters>) => {
+    const { tree } = readScan(
+      { ...EMPTY_SCAN, tree: folder === "C:/Projet" ? SCANNED : SCANNED[1][1]! },
+      folder,
+    );
+    return sceneOf(buildGraph(tree, view({ depth: 99, ...over })), folder);
+  };
+  const at = ({ nodes }: GraphScene, name: string) => nodes.find((node) => node.name === name)!;
+  const place = ({ x, y }: { x: number; y: number }) => [x, y].map(Math.round);
+  const notes = sceneIn("C:/Projet", {});
+  const more = sceneIn("C:/Projet", { families: ["notes", "code"] });
+  expect(moveScene(notes, sceneIn("C:/Projet", {}))).toBeNull();
+
+  const adding = moveScene(notes, more)!;
+  adding.moveTo(0);
+  expect(place(at(adding.scene, "x.py"))).toEqual(place(at(notes, "last")));
+  expect(at(adding.scene, "x.py").alpha).toBe(0);
+  expect(adding.scene.nodes.slice(0, more.nodes.length).map(({ path }) => path)).toEqual(
+    more.nodes.map(({ path }) => path),
+  );
+  const removing = moveScene(more, notes)!;
+  removing.moveTo(1);
+  expect(at(removing.scene, "x.py")).toMatchObject({ alpha: 0, leaving: true });
+  expect(place(at(removing.scene, "x.py"))).toEqual(place(at(notes, "last")));
+
+  // En entrant dans `docs`, il va au centre et le reste s'y replie ; interrompu, le mouvement repart de là où il est.
+  const docs = sceneIn("C:/Projet/docs", {});
+  const entering = moveScene(notes, docs)!;
+  entering.moveTo(0);
+  expect(place(at(entering.scene, "docs"))).toEqual(place(at(notes, "docs")));
+  entering.moveTo(0.5);
+  expect(at(entering.scene, "CLAUDE.md")).toMatchObject({ alpha: 0.5, leaving: true });
+  const back = moveScene(entering.scene, notes)!;
+  const halfway = place(at(entering.scene, "docs"));
+  back.moveTo(0);
+  expect(place(at(back.scene, "docs"))).toEqual(halfway);
+  expect(at(back.scene, "CLAUDE.md")).toMatchObject({ alpha: 0.5, leaving: false });
+  back.moveTo(1);
+  expect(back.scene.nodes.map(place)).toEqual(notes.nodes.map(place));
 });
 
 it("remonte jusqu'au second brain, ou ailleurs jusqu'au dossier d'un projet, et pas plus haut", () => {

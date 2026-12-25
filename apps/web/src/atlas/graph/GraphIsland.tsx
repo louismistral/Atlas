@@ -34,6 +34,7 @@ import { Switch } from "../../components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "../../components/ui/toggle-group";
 import { cn } from "../../lib/utils";
 import {
+  FAMILY_COLORS,
   GRAPH_DIVISIONS,
   GRAPH_FAMILIES,
   GRAPH_PLACES,
@@ -41,6 +42,7 @@ import {
   type GraphPlace,
 } from "./families";
 import {
+  deepestLevel,
   DEFAULT_GRAPH_FILTERS,
   filterCounts,
   GRAPH_LIMITS,
@@ -62,17 +64,6 @@ import {
 import type { GraphData } from "./links";
 import type { GraphForces } from "./simulation";
 
-// Trois teintes au plus restent distinctes pour tout le monde ; le reste se distingue par sa forme.
-const SWATCHES: Record<GraphFamily, string> = {
-  notes: "rounded-full bg-[#257de0] dark:bg-[#338ced]",
-  documents: "rounded-full border-[1.5px] border-[#257de0] dark:border-[#338ced]",
-  design: "rounded-full bg-[#f47230] dark:bg-[#e76624]",
-  assets: "rounded-full bg-[#00b894] dark:bg-[#00a888]",
-  code: "rounded-[1px] bg-muted-foreground",
-  data: "rounded-[1px] border-[1.5px] border-muted-foreground",
-  system: "bg-muted-foreground [clip-path:polygon(50%_0,100%_100%,0_100%)]",
-  other: "rounded-full border-[1.5px] border-muted-foreground",
-};
 const PLACE_ICONS: Record<GraphPlace, typeof FolderClockIcon> = {
   temp: FolderClockIcon,
   repos: FolderGit2Icon,
@@ -98,6 +89,10 @@ const LIMITS = [
     hint: "Folders with more items than this show a +N bubble",
     off: "Off",
   },
+] as const;
+const SHOWN = [
+  { id: "showFolders", label: "Show folders" },
+  { id: "showLinks", label: "Show links" },
 ] as const;
 /** Les mêmes réglages qu'Obsidian, avec les mêmes bornes. */
 const FORCES: ReadonlyArray<{
@@ -224,7 +219,10 @@ function FilterRow(props: {
   );
 }
 const Swatch = ({ family }: { readonly family: GraphFamily }) => (
-  <span aria-hidden className={cn("size-2 shrink-0", SWATCHES[family])} />
+  <span
+    aria-hidden
+    className={cn("size-2 shrink-0 rounded-full bg-current", FAMILY_COLORS[family])}
+  />
 );
 
 function FilterMenu({ pane, scan, menu }: MenuProps) {
@@ -243,9 +241,9 @@ function FilterMenu({ pane, scan, menu }: MenuProps) {
   const isDivisionOn = ({ id, family }: (typeof divisions)[number]) =>
     view.families.includes(family) && !view.hiddenDivisions.includes(id);
   const litDivisions = divisions.filter(isDivisionOn).map(({ id }) => id);
-  const extensions = [...counts.extensions].toSorted((a, b) => b[1] - a[1]);
+  const { extensions } = counts;
   const litExtensions = extensions
-    .map(([extension]) => extension)
+    .map(({ extension }) => extension)
     .filter((extension) => isExtensionOn(extension, view));
   const lit = families.filter(({ id }) => view.families.includes(id));
 
@@ -324,7 +322,7 @@ function FilterMenu({ pane, scan, menu }: MenuProps) {
               </MenuItemDetail>
             </MenuSubTrigger>
             <MenuSubPopup className="w-52">
-              {extensions.map(([extension, count]) => (
+              {extensions.map(({ extension, family, count }) => (
                 <FilterRow
                   key={extension}
                   checked={isExtensionOn(extension, view)}
@@ -334,6 +332,7 @@ function FilterMenu({ pane, scan, menu }: MenuProps) {
                       : { hiddenExtensions: toggled(view.hiddenExtensions, extension) },
                   )}
                   count={count}
+                  swatch={<Swatch family={family} />}
                 >
                   <span className="truncate font-mono text-xs">{extension || "no extension"}</span>
                 </FilterRow>
@@ -375,6 +374,15 @@ function FilterMenu({ pane, scan, menu }: MenuProps) {
         })}
         <MenuSeparator />
         <MenuGroup>
+          <MenuGroupLabel>
+            <span className="flex pe-2">
+              All files
+              <MenuItemDetail>{number(scan.files.size)}</MenuItemDetail>
+            </span>
+          </MenuGroupLabel>
+        </MenuGroup>
+        <MenuSeparator />
+        <MenuGroup>
           <MenuGroupLabel>Ctrl+click to show only one</MenuGroupLabel>
         </MenuGroup>
       </MenuPopup>
@@ -391,7 +399,8 @@ function Slider(props: {
   readonly onChange: (value: number) => void;
 }) {
   const { label, value, min, max, step, onChange } = props;
-  const part = (value - min) / (max - min);
+  // Un seul niveau à montrer : le curseur est au bout.
+  const part = max > min ? (value - min) / (max - min) : 1;
   return (
     <input
       type="range"
@@ -447,8 +456,11 @@ function DisplayPopover({ pane, scan, menu }: MenuProps) {
           {byLinks
             ? null
             : LIMITS.map(({ id, label, hint, off }) => {
-                const { max, none } = GRAPH_LIMITS[id];
-                const isOn = view[id] <= max;
+                const { none } = GRAPH_LIMITS[id];
+                const max =
+                  id === "depth" ? deepestLevel(scan.files, view) : GRAPH_LIMITS.bundle.max;
+                const isOn = view[id] < none;
+                const value = Math.min(view[id], max);
                 return (
                   <div key={id} className={cn(SETTING, "grid-cols-[5.5rem_1fr_1.75rem_auto]")}>
                     <SharedTooltipTrigger render={<span />} label={hint}>
@@ -457,7 +469,7 @@ function DisplayPopover({ pane, scan, menu }: MenuProps) {
                     {isOn ? (
                       <Slider
                         label={label}
-                        value={view[id]}
+                        value={value}
                         min={1}
                         max={max}
                         step={1}
@@ -466,7 +478,7 @@ function DisplayPopover({ pane, scan, menu }: MenuProps) {
                     ) : (
                       <span />
                     )}
-                    <SettingValue>{isOn ? view[id] : off}</SettingValue>
+                    <SettingValue>{isOn ? value : off}</SettingValue>
                     <Switch
                       size="sm"
                       aria-label={`Limit: ${label}`}
@@ -479,17 +491,19 @@ function DisplayPopover({ pane, scan, menu }: MenuProps) {
                   </div>
                 );
               })}
-          {byLinks ? null : (
-            <div className={cn(SETTING, "grid-cols-[1fr_auto]")}>
-              Show links
-              <Switch
-                size="sm"
-                aria-label="Show links"
-                checked={view.showLinks}
-                onCheckedChange={(showLinks) => setGraphFilters(pane, { showLinks })}
-              />
-            </div>
-          )}
+          {byLinks
+            ? null
+            : SHOWN.map(({ id, label }) => (
+                <div key={id} className={cn(SETTING, "grid-cols-[1fr_auto]")}>
+                  {label}
+                  <Switch
+                    size="sm"
+                    aria-label={label}
+                    checked={view[id]}
+                    onCheckedChange={(on) => setGraphFilters(pane, { [id]: on })}
+                  />
+                </div>
+              ))}
           {byLinks || view.showLinks ? (
             <ToggleGroup
               aria-label="Links shown"

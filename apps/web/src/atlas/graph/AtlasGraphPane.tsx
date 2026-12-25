@@ -158,6 +158,7 @@ export default function AtlasGraphPane(
     return () => document.removeEventListener("keydown", listen);
   }, [active]);
   useNewSessionsIn(active ? folder : null);
+  const center = useFolderReady(folder);
 
   return (
     <div
@@ -212,9 +213,8 @@ export default function AtlasGraphPane(
             {/* Relu à l'ouverture, au retour sur la fenêtre et après chaque modification de l'agent. */}
             <ReadFolder key={mutationId} root={folder} up={parentFolder(folder, projects)} />
             <GraphOfFolder
-              key={folder}
-              pane={pane}
-              up={parentFolder(folder, projects)}
+              pane={{ id: pane.id, folder: center }}
+              up={parentFolder(center, projects)}
               top={top}
               panelRef={panelRef}
               panel={panel}
@@ -244,6 +244,16 @@ export default function AtlasGraphPane(
 }
 
 const sameFolder = (a: string, b: string) => pathInside(a, b) === "";
+
+/** Le dossier à montrer : en montant ou en descendant, celui d'avant reste à l'écran jusqu'à ce que le nouveau soit lu. */
+function useFolderReady(folder: string) {
+  const [shown, setShown] = useState(folder);
+  const isRead = useGraphStore((state) => state.reads[folder] !== undefined);
+  const isRelated = pathInside(shown, folder) !== null || pathInside(folder, shown) !== null;
+  const ready = isRead || !isRelated ? folder : shown;
+  if (ready !== shown) setShown(ready);
+  return ready;
+}
 
 /** Une nouvelle session ouverte depuis un graphe va dans le projet de son dossier. */
 function useNewSessionsIn(folder: string | null) {
@@ -365,7 +375,7 @@ function GraphOfFolder(props: {
   return (
     <div className="@container relative flex min-h-0 min-w-0 flex-1">
       {view.mode === "links" ? (
-        <LinksCanvas data={scan} {...canvas} />
+        <LinksCanvas key={root} data={scan} {...canvas} />
       ) : (
         <FoldersCanvas data={scan} {...canvas} />
       )}
