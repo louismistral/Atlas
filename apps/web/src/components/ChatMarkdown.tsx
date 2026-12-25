@@ -245,7 +245,8 @@ import {
   markdownImageCopy,
 } from "./chat/ChatMarkdownMedia";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
-import { MarkdownFileLink } from "./chat/MarkdownFileLink";
+// [Atlas] A35 : le même lien, avec l'icône du graphe derrière
+import { MarkdownFileLinkWithGraph as MarkdownFileLink } from "../atlas/graph/OpenInGraph";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
 import { hastHasText, hastPlainTextDeep, plainHastText } from "./chat/markdownHast.logic";

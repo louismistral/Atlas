@@ -19,6 +19,8 @@ export type GraphDivision =
   | "otherNotes"
   | "secrets"
   | "otherData";
+/** Un dossier rangé à part : `99 - Temp`, ou un dépôt de code. */
+export type GraphPlace = "temp" | "repos";
 
 const EXTENSIONS: Record<Exclude<GraphFamily, "other">, string> = {
   notes: ".md .mdx .mdc .qmd .rst",
@@ -70,6 +72,10 @@ export const GRAPH_DIVISIONS: ReadonlyArray<{
   { id: "secrets", family: "data", label: "Secrets" },
   { id: "otherData", family: "data", label: "Other data" },
 ];
+export const GRAPH_PLACES: ReadonlyArray<{ id: GraphPlace; label: string; hint: string }> = [
+  { id: "temp", label: "Temp", hint: "Files in the 99 - Temp folders" },
+  { id: "repos", label: "Repos", hint: "Files in code repositories" },
+];
 const FAMILY_BY_EXTENSION = new Map<string, GraphFamily>(
   (Object.keys(EXTENSIONS) as Array<keyof typeof EXTENSIONS>).flatMap((family) =>
     EXTENSIONS[family].split(" ").map((extension) => [extension, family] as const),
@@ -82,6 +88,7 @@ export interface GraphFile {
   readonly family: GraphFamily;
   /** Null : cette famille n'a pas de divisions. */
   readonly division: GraphDivision | null;
+  readonly place: GraphPlace | null;
 }
 export type SortedFolder = readonly [
   name: string,
@@ -91,6 +98,7 @@ export type SortedFolder = readonly [
 
 const INSTRUCTIONS = /^(claude|claude\.local|agents)\.md$/i;
 const TRACKING = /^(tasks|journal|decisions|triggers|ideas|plan)\.md$/i;
+const TEMP = /^99 - temp\b/i;
 const SHIPPED_WITH_CODE = /^(readme|licen[sc]e|copying)(\..+)?$/i;
 const SECRETS = /^\.env(?!\.(example|sample|template)$)|\.(env|pem|p12|pfx|keystore)$/i;
 
@@ -110,13 +118,23 @@ function divisionOf(name: string, family: GraphFamily, inMemory: boolean, inSkil
   return TRACKING.test(name) ? "tracking" : "otherNotes";
 }
 
-/** `path` : le chemin complet du dossier, car le centre du graphe peut être à l'intérieur d'un skill. */
-export function sortFolder(folder: GraphFolder, path: string): SortedFolder {
+/**
+ * `path` : le chemin complet du dossier, car le centre du graphe peut être à l'intérieur d'un skill. Un centre pris
+ * dans un `99 - Temp` ou un dépôt, lui, se montre : on y est entré exprès.
+ */
+export function sortFolder(
+  folder: GraphFolder,
+  path: string,
+  repos: ReadonlyArray<string> = [],
+): SortedFolder {
   const above = path.toLowerCase().split(/[\\/]/);
+  const isRepo = new Set(repos);
   const sort = (
     [name, folders, files]: GraphFolder,
+    prefix: string,
     parentMemory: boolean,
     parentSkill: boolean,
+    place: GraphPlace | null,
   ): SortedFolder => {
     const lower = name.toLowerCase();
     const inMemory = parentMemory || lower === "memory";
@@ -124,14 +142,18 @@ export function sortFolder(folder: GraphFolder, path: string): SortedFolder {
       parentSkill || lower === "skills" || files.some((file) => file.toLowerCase() === "skill.md");
     return [
       name,
-      folders.map((child) => sort(child, inMemory, inSkill)),
+      folders.map((child) => {
+        const inside = prefix + child[0];
+        const own = TEMP.test(child[0]) ? "temp" : isRepo.has(inside) ? "repos" : null;
+        return sort(child, `${inside}/`, inMemory, inSkill, place ?? own);
+      }),
       files.map((file) => {
         const extension = graphExtension(file);
         const family = familyOf(file, extension);
         const division = divisionOf(file, family, inMemory, inSkill);
-        return { name: file, extension, family, division };
+        return { name: file, extension, family, division, place };
       }),
     ];
   };
-  return sort(folder, above.includes("memory"), above.includes("skills"));
+  return sort(folder, "", above.includes("memory"), above.includes("skills"), null);
 }

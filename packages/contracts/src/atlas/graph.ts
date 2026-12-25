@@ -20,6 +20,8 @@ export interface GraphScan {
   readonly tree: GraphFolder;
   /** Noms des dossiers techniques rencontrés et sautés. */
   readonly hidden: ReadonlyArray<string>;
+  /** Dépôts de code dans le dossier : chemins depuis lui, avec `/`. */
+  readonly repos: ReadonlyArray<string>;
   readonly unreadable: number;
   readonly truncated: boolean;
   readonly links: GraphLinks;

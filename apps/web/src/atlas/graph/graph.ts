@@ -1,17 +1,36 @@
 // [Atlas] A35 : du dossier lu par le serveur aux points du graphe. Arbre radial : un cercle par niveau,
 // l'angle partagé selon le nombre de feuilles. Logique pure.
 import { GRAPH_SECOND_BRAIN } from "@t3tools/contracts";
-import type { GraphDivision, GraphFamily, GraphFile, SortedFolder } from "./families";
+import {
+  GRAPH_DIVISIONS,
+  GRAPH_FAMILIES,
+  type GraphDivision,
+  type GraphFamily,
+  type GraphFile,
+  type GraphPlace,
+  type SortedFolder,
+} from "./families";
 import type { GraphForces } from "./simulation";
 
-export interface FileFilters {
+/** Les trois lignes de filtres. */
+interface FileChoice {
   readonly families: ReadonlyArray<GraphFamily>;
   readonly hiddenDivisions: ReadonlyArray<GraphDivision>;
   readonly hiddenExtensions: ReadonlyArray<string>;
+  /** Isolées par un Ctrl+clic : elles seules, même quand un autre dossier en apporte de nouvelles. */
+  readonly onlyExtensions: ReadonlyArray<string> | null;
+}
+export interface FileFilters extends FileChoice {
+  /** Dossiers rangés à part et montrés quand même. */
+  readonly places: ReadonlyArray<GraphPlace>;
 }
 export interface GraphFilters extends FileFilters {
+  /** Les filtres d'avant un Ctrl+clic : le même Ctrl+clic les remet. */
+  readonly before: FileChoice | null;
   /** Niveaux ouverts d'office. */
   readonly depth: number;
+  /** Au-delà, un dossier regroupe ses fichiers dans une bulle « +N ». */
+  readonly bundle: number;
   /** Ce qui place les points : les dossiers, ou les liens entre les fichiers. */
   readonly mode: "folders" | "links";
   /** Dessine aussi les liens par-dessus les dossiers. */
@@ -21,15 +40,15 @@ export interface GraphFilters extends FileFilters {
   readonly notion: boolean;
   readonly forces: GraphForces;
 }
-export interface GraphView extends GraphFilters {
-  /** Dossiers dont la bulle « +N » est dépliée. */
-  readonly expanded: ReadonlyArray<string>;
-}
 export const DEFAULT_GRAPH_FILTERS: GraphFilters = {
   families: ["notes"],
   hiddenDivisions: [],
   hiddenExtensions: [],
+  onlyExtensions: null,
+  places: [],
+  before: null,
   depth: 3,
+  bundle: 99,
   mode: "folders",
   showLinks: false,
   direction: "both",
@@ -65,7 +84,7 @@ export interface GraphNode {
 const segments = (folder: string) => folder.split(/[\\/]/).filter(Boolean);
 /** Le dossier du dessus ; null : on est tout en haut. */
 export function parentFolder(folder: string, projects: ReadonlyArray<string>) {
-  const parent = folder.replace(/[\\/]+[^\\/]*[\\/]*$/, "");
+  const parent = dirname(folder);
   const path = segments(parent);
   if (path.length === segments(folder).length) return null;
   const inside = (project: string) =>
@@ -82,72 +101,159 @@ export function topFolder(folder: string, projects: ReadonlyArray<string>) {
     top = up;
   return top;
 }
-/** Du plus haut dossier au dossier central, avec `/` à la fin ; vide quand c'est le même. */
-export const pathFromTop = (top: string, folder: string) =>
-  segments(folder)
-    .slice(segments(top).length)
-    .map((name) => `${name}/`)
-    .join("");
+const dirname = (path: string) => path.replace(/[\\/]+[^\\/]*[\\/]*$/, "");
+const slashed = (path: string) => path.replaceAll("\\", "/").replace(/\/$/, "");
+export const isElsewhere = (path: string) => /^(?:[a-z]:)?\//i.test(path);
+/** Le chemin de `path` depuis `folder`, avec `/` ; vide : c'est lui ; null : il n'est pas dedans. */
+export function pathInside(folder: string, path: string) {
+  const [base, full] = [slashed(folder), slashed(path)];
+  if (full.toLowerCase() === base.toLowerCase()) return "";
+  return full.toLowerCase().startsWith(`${base.toLowerCase()}/`)
+    ? full.slice(base.length + 1)
+    : null;
+}
+/** Le chemin complet d'un point du graphe, avec `/`. */
+export const fullPath = (folder: string, path: string) =>
+  isElsewhere(path) ? slashed(path) : path === "" ? slashed(folder) : `${slashed(folder)}/${path}`;
 /** Un dossier du graphe, écrit comme le dossier central. */
 export const childFolder = (folder: string, path: string) =>
   folder.includes("\\") ? `${folder}\\${path.replaceAll("/", "\\")}` : `${folder}/${path}`;
 
-const MAX_CHILDREN = 99;
 const MIN_RING_GAP = 92;
 const NODE_SPACING = 14;
 
+/**
+ * Le dossier à mettre au centre pour montrer `path` : celui de la session s'il le contient, sinon son projet, sinon
+ * le dossier où il est.
+ */
+export function folderToShow(path: string, session: string, projects: ReadonlyArray<string>) {
+  const holds = (folder: string) => folder !== "" && pathInside(folder, path) !== null;
+  if (holds(session)) return session;
+  const parts = segments(path);
+  const brain = parts.indexOf(GRAPH_SECOND_BRAIN);
+  // Second brain, domaine, projet : un fichier posé plus haut a son dossier au centre.
+  if (brain !== -1)
+    return parts.slice(0, Math.max(brain + 1, Math.min(brain + 3, parts.length - 1))).join("\\");
+  const closest = projects.filter(holds).toSorted((a, b) => b.length - a.length)[0];
+  return closest ?? (/^[a-z]:/i.test(path) ? dirname(path).replaceAll("/", "\\") : dirname(path));
+}
+
+interface GraphOpened {
+  readonly selected?: string | null;
+  readonly expanded?: ReadonlyArray<string>;
+}
 interface Draft extends Omit<GraphNode, "parent" | "angle" | "radius" | "x" | "y"> {
   readonly children: Draft[];
   weight: number;
 }
 
-const isOffered = ({ family, division }: GraphFile, view: FileFilters) =>
-  view.families.includes(family) && (division === null || !view.hiddenDivisions.includes(division));
+const isPlaced = ({ place }: GraphFile, view: FileFilters) =>
+  place === null || view.places.includes(place);
+const isOffered = (file: GraphFile, view: FileFilters) =>
+  isPlaced(file, view) &&
+  view.families.includes(file.family) &&
+  (file.division === null || !view.hiddenDivisions.includes(file.division));
 
+export const isExtensionOn = (extension: string, view: FileChoice) =>
+  view.onlyExtensions?.includes(extension) ?? !view.hiddenExtensions.includes(extension);
 export const isShown = (file: GraphFile, view: FileFilters) =>
-  isOffered(file, view) && !view.hiddenExtensions.includes(file.extension);
+  isOffered(file, view) && isExtensionOn(file.extension, view);
 
-export function buildGraph(tree: SortedFolder, view: GraphView): GraphNode[] {
-  const visible = (file: GraphFile) => isShown(file, view);
+const choiceOf = (view: FileChoice): FileChoice => ({
+  families: view.families,
+  hiddenDivisions: view.hiddenDivisions,
+  hiddenExtensions: view.hiddenExtensions,
+  onlyExtensions: view.onlyExtensions,
+});
+/**
+ * Ctrl+clic sur un filtre : lui seul reste allumé ; le même encore rallume ce qu'il avait éteint. `lit` : les filtres
+ * allumés de sa ligne.
+ */
+export function soloFilter(
+  view: GraphFilters,
+  target:
+    | { readonly row: "families"; readonly id: GraphFamily }
+    | { readonly row: "divisions"; readonly id: GraphDivision }
+    | { readonly row: "extensions"; readonly id: string },
+  lit: ReadonlyArray<string>,
+): Partial<GraphFilters> {
+  const { row, id } = target;
+  const family = GRAPH_DIVISIONS.find((division) => division.id === id)?.family;
+  const [alone, all]: [Partial<FileChoice>, Partial<FileChoice>] =
+    row === "families"
+      ? [{ families: [id] }, { families: GRAPH_FAMILIES.map((entry) => entry.id) }]
+      : row === "divisions"
+        ? [
+            {
+              families: family ? [family] : [],
+              hiddenDivisions: GRAPH_DIVISIONS.map((entry) => entry.id).filter((e) => e !== id),
+            },
+            { hiddenDivisions: [] },
+          ]
+        : [{ onlyExtensions: [id] }, { hiddenExtensions: [], onlyExtensions: null }];
+  const isAlone =
+    lit.length === 1 && lit[0] === id && (row !== "divisions" || view.families.length === 1);
+  if (!isAlone) return { before: view.before ?? choiceOf(view), ...alone };
+  const { before } = view;
+  const changed =
+    before !== null && JSON.stringify(choiceOf(before)) !== JSON.stringify(choiceOf(view));
+  return { ...(changed ? before : all), before: null };
+}
+
+/**
+ * `selected` : le fichier ou le dossier regardé. Il est toujours montré, même au-delà de la profondeur, dans une bulle
+ * ou éteint par les filtres. `expanded` : les dossiers dont la bulle « +N » est dépliée.
+ */
+export function buildGraph(
+  tree: SortedFolder,
+  view: FileFilters & Pick<GraphFilters, "depth" | "bundle">,
+  { selected = null, expanded = [] }: GraphOpened = {},
+): GraphNode[] {
+  const holdsSelected = (path: string) =>
+    selected !== null && (path === "" || path === selected || selected.startsWith(`${path}/`));
+  const filesOf = (folder: SortedFolder, prefix: string) =>
+    folder[2].filter((file) => isShown(file, view) || prefix + file.name === selected);
   const counts = new Map<SortedFolder, number>();
-  const count = (folder: SortedFolder): number => {
+  const count = (folder: SortedFolder, prefix: string): number => {
     const total =
-      folder[1].reduce((sum, child) => sum + count(child), 0) + folder[2].filter(visible).length;
+      folder[1].reduce((sum, child) => sum + count(child, `${prefix}${child[0]}/`), 0) +
+      filesOf(folder, prefix).length;
     counts.set(folder, total);
     return total;
   };
-  count(tree);
+  count(tree, "");
 
   const draft = (folder: SortedFolder, path: string, level: number): Draft => {
-    const open = level < view.depth;
+    const open = level < view.depth || (path !== selected && holdsSelected(path));
     const prefix = path === "" ? "" : `${path}/`;
     const children: Draft[] = [];
     if (open) {
       for (const child of folder[1])
-        if (counts.get(child)! > 0) children.push(draft(child, prefix + child[0], level + 1));
-      const files = folder[2].filter(visible);
+        if (counts.get(child)! > 0 || holdsSelected(prefix + child[0]))
+          children.push(draft(child, prefix + child[0], level + 1));
+      const files = filesOf(folder, prefix);
       const leaf = { level: level + 1, open: false, children: [], weight: 1 / (level + 1) };
-      if (children.length + files.length > MAX_CHILDREN && !view.expanded.includes(path)) {
-        if (files.length > 0)
-          children.push({
-            ...leaf,
-            kind: "more",
-            path,
-            name: `+${files.length.toLocaleString("en-US")}`,
-            family: null,
-            count: files.length,
-          });
-      } else {
-        for (const { name, family } of files)
-          children.push({
-            ...leaf,
-            kind: "file",
-            path: prefix + name,
-            name,
-            family,
-            count: 1,
-          });
-      }
+      const isBundled = children.length + files.length > view.bundle && !expanded.includes(path);
+      const apart = isBundled ? files.filter(({ name }) => prefix + name === selected) : files;
+      const bundled = files.length - apart.length;
+      if (bundled > 0)
+        children.push({
+          ...leaf,
+          kind: "more",
+          path,
+          name: `+${bundled.toLocaleString("en-US")}`,
+          family: null,
+          count: bundled,
+        });
+      for (const { name, family } of apart)
+        children.push({
+          ...leaf,
+          kind: "file",
+          path: prefix + name,
+          name,
+          family,
+          count: 1,
+        });
     }
     // Un point du cercle n a besoin de n fois moins d'angle qu'un point du premier cercle.
     const own = 1 / Math.max(level, 1);
@@ -196,8 +302,9 @@ export function buildGraph(tree: SortedFolder, view: GraphView): GraphNode[] {
   return nodes;
 }
 
-/** Les trois lignes de filtres : combien de fichiers derrière chacun. */
+/** Combien de fichiers derrière chaque filtre. */
 export function filterCounts(files: Iterable<GraphFile>, view: FileFilters) {
+  const places = new Map<GraphPlace, number>();
   const families = new Map<GraphFamily, number>();
   const divisions = new Map<GraphDivision, number>();
   /** Seulement ce que les familles et les divisions laissent passer. */
@@ -205,9 +312,11 @@ export function filterCounts(files: Iterable<GraphFile>, view: FileFilters) {
   const add = <Key>(counts: Map<Key, number>, key: Key) =>
     counts.set(key, (counts.get(key) ?? 0) + 1);
   for (const file of files) {
+    if (file.place !== null) add(places, file.place);
+    if (!isPlaced(file, view)) continue;
     add(families, file.family);
     if (file.division !== null) add(divisions, file.division);
     if (isOffered(file, view)) add(extensions, file.extension);
   }
-  return { families, divisions, extensions };
+  return { places, families, divisions, extensions };
 }

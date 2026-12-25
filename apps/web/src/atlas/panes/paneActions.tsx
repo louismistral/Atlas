@@ -12,6 +12,8 @@ import { cn } from "../../lib/utils";
 export const PaneActionsContext = createContext<{
   readonly split: (dir: "row" | "col") => void;
   readonly addGraph: () => void; // [Atlas] A35
+  /** [Atlas] A35 : montre un fichier ou un dossier, par son chemin complet, dans le graphe ouvert ou un nouveau. */
+  readonly openInGraph: (path: string, line?: number) => void;
 } | null>(null);
 
 // La barre du haut commune des zones ; `undefined` : une seule zone, l'en-tête reste à sa place.

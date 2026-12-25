@@ -2,7 +2,7 @@
 // En mode Folders ils se dessinent par-dessus l'arbre. Logique pure.
 import { graphIsMarkdown, type GraphScan } from "@t3tools/contracts";
 import { type GraphFile, type SortedFolder, sortFolder } from "./families";
-import { type FileFilters, type GraphFilters, type GraphNode, isShown } from "./graph";
+import { type FileFilters, type GraphFilters, type GraphNode, isElsewhere, isShown } from "./graph";
 import type { GraphEdge } from "./simulation";
 
 /** Un dossier lu, rangé une fois : le graphe est recalculé à chaque déplacement. */
@@ -15,12 +15,11 @@ export interface GraphData extends Omit<GraphScan, "tree"> {
 }
 
 const NOTION = "notion:";
-export const isElsewhere = (path: string) => /^(?:[a-z]:)?\//i.test(path);
 const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 export function readScan(scan: GraphScan, folder: string): GraphData {
-  const tree = sortFolder(scan.tree, folder);
+  const tree = sortFolder(scan.tree, folder, scan.repos);
   const files = new Map<string, GraphFile>();
   const collect = ([, folders, own]: SortedFolder, prefix: string) => {
     for (const file of own) files.set(prefix + file.name, file);
@@ -67,21 +66,41 @@ export function followLinks<Point>(
   return links.filter((pair) => reached.has(pair[near]));
 }
 
-/** Le graphe des liens, avant que les forces le placent. `main` : le numéro du fichier au centre, ou -1. */
-export function linkGraph(data: GraphData, view: FileFilters & { readonly notion: boolean }) {
+type LinkFilters = FileFilters & { readonly notion: boolean };
+const passesIn = (data: GraphData, view: LinkFilters) => (path: string) => {
+  if (path.startsWith(NOTION)) return view.notion;
+  const file = data.linked.get(path);
+  return file !== undefined && isShown(file, view);
+};
+/** Un markdown du dossier reste, même sans lien ; le reste n'est là que parce qu'on le cite. */
+const staysAlone = (path: string) => graphIsMarkdown(path) && !isElsewhere(path);
+
+/** Le fichier regardé, quand les filtres ou l'absence de lien le laisseraient hors du graphe ; sinon null. */
+export function missingFile(data: GraphData, view: LinkFilters, selected: string | null) {
+  if (selected === null || !(data.files.has(selected) || data.linked.has(selected))) return null;
+  const passes = passesIn(data, view);
+  const isThere =
+    passes(selected) &&
+    (staysAlone(selected) ||
+      data.links.links.some(([from, to]) => to === selected && passes(from)));
+  return isThere ? null : selected;
+}
+
+/**
+ * Le graphe des liens, avant que les forces le placent. `extra` : un fichier montré en plus. `main` : le numéro du
+ * fichier au centre, ou -1.
+ */
+export function linkGraph(data: GraphData, view: LinkFilters, extra: string | null = null) {
   const { notion, links } = data.links;
-  const passes = (path: string) => {
-    if (path.startsWith(NOTION)) return view.notion;
-    const file = data.linked.get(path);
-    return file !== undefined && isShown(file, view);
-  };
+  const isKept = passesIn(data, view);
+  const passes = (path: string) => path === extra || isKept(path);
   const shown = links.filter(([from, to]) => passes(from) && passes(to));
   const cited = new Set(shown.map(([, to]) => to));
-  // Un markdown du dossier reste, même sans lien ; le reste n'est là que parce qu'on le cite.
   const paths = [
     ...[...data.linked.keys()].filter(
-      (path) => passes(path) && (cited.has(path) || (graphIsMarkdown(path) && !isElsewhere(path))),
+      (path) => path !== extra && passes(path) && (cited.has(path) || staysAlone(path)),
     ),
+    ...(extra === null ? [] : [extra]),
     ...Object.keys(notion).filter((id) => cited.has(id)),
   ];
   const numbers = new Map(paths.map((path, index) => [path, index]));
@@ -110,7 +129,7 @@ export function linkGraph(data: GraphData, view: FileFilters & { readonly notion
       name: page ? page.title || "Notion page" : name,
       level: index === main ? 0 : 1,
       parent: null,
-      family: data.linked.get(path)?.family ?? null,
+      family: (data.linked.get(path) ?? data.files.get(path))?.family ?? null,
       open: false,
       count: 1,
       angle: 0,

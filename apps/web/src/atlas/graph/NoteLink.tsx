@@ -7,9 +7,9 @@ import { toastManager } from "../../components/ui/toast";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { findLinkedFile } from "./graphStore";
+import { pathInside } from "./graph";
 import { noteLinkHref } from "./noteLinks";
-
-const slashed = (path: string) => path.replaceAll("\\", "/").replace(/\/$/, "");
+import { OpenInGraph } from "./OpenInGraph";
 
 export function NoteLink(props: {
   readonly target: string;
@@ -22,25 +22,27 @@ export function NoteLink(props: {
   const { target, from, cwd, threadRef, children } = props;
   const primary = usePrimaryEnvironmentId();
   if (!from || !cwd || !threadRef || threadRef.environmentId !== primary) return children;
+  const findPath = () => findLinkedFile(from, target, cwd);
   const open = async () => {
-    const path = await findLinkedFile(from, target);
+    const path = await findPath();
     if (path === null) {
       toastManager.add({ type: "error", title: `No file for [[${target}]]` });
       return;
     }
-    const root = `${slashed(cwd)}/`;
-    const inside = path.toLowerCase().startsWith(root.toLowerCase());
-    useRightPanelStore.getState().openFile(threadRef, inside ? path.slice(root.length) : path);
+    useRightPanelStore.getState().openFile(threadRef, pathInside(cwd, path) ?? path);
   };
   return (
-    <a
-      href={noteLinkHref(target)}
-      onClick={(event) => {
-        event.preventDefault();
-        void open();
-      }}
-    >
-      {children}
-    </a>
+    <>
+      <a
+        href={noteLinkHref(target)}
+        onClick={(event) => {
+          event.preventDefault();
+          void open();
+        }}
+      >
+        {children}
+      </a>
+      <OpenInGraph environmentId={primary} threadRef={threadRef} findPath={findPath} />
+    </>
   );
 }

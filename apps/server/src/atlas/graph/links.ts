@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- lecture des fichiers et surveillance du disque.
-// [Atlas] A35 : les liens entre les fichiers d'un dossier. Trois écritures sont lues dans les markdown : `[[chemin]]`,
-// `[texte](chemin)` et le chemin entre accents graves ; plus les commandes, `@fichier`, et les pages Notion.
+// [Atlas] A35 : les liens entre les fichiers d'un dossier. Sont lus dans les markdown : `[[chemin]]`,
+// `[texte](chemin)`, `@fichier` et les pages Notion. Entre accents graves, un chemin n'est pas un lien.
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -16,10 +16,11 @@ import { scanFolder, TECHNICAL_FOLDERS } from "./scan.ts";
 
 const FILES_AT_ONCE = 64;
 const MAX_BYTES = 2_000_000;
+const MAX_FOLLOWED_OUTSIDE = 2_000;
 
 interface Citation {
   readonly target: string;
-  /** Écrit pour être un lien : s'il ne mène à rien, il est cassé. Un chemin entre accents graves peut être un exemple. */
+  /** Écrit pour être un lien : s'il ne mène à rien, il est cassé. Un `@mot` peut être autre chose. */
   readonly explicit: boolean;
 }
 interface NotionPage {
@@ -33,15 +34,12 @@ interface Citations {
 }
 
 const FENCE = /^\s*(?:```|~~~)/;
-const COMMAND = /^\s*(?:[$>&]\s*)?(?:python3?|py|node|bun|bash|sh|uv|npx|powershell|pwsh)\s/i;
 const INLINE_CODE = /(`+)([^`\n]+)\1/g;
 const WIKI_LINK = /\[\[([^\]\n|#]+)[^\]\n]*\]\]/g;
 const MARKDOWN_LINK = /\[([^\]\n]*)\]\(\s*(?:<([^>\n]+)>|((?:[^()\s]|\([^()\s]*\))+))[^)\n]*\)/g;
 const IMPORT = /(?:^|\s)@([\w~./\\-]+\.[a-z0-9]+)/gim;
 const NOTION = /https?:\/\/(?:[\w-]+\.)*notion\.(?:so|com|site)\/[^\s)>\]"'`|]+/g;
 const NOTION_ID = /[0-9a-f]{8}-?(?:[0-9a-f]{4}-?){3}[0-9a-f]{12}/gi;
-const WORDS = /"([^"\n]+)"|'([^'\n]+)'|(\S+)/g;
-const HAS_EXTENSION = /\.[a-z0-9_]{1,12}(?::\d+(?:-\d+)?)?$/i;
 
 const decode = (text: string) => {
   try {
@@ -50,8 +48,6 @@ const decode = (text: string) => {
     return text;
   }
 };
-const words = (command: string) =>
-  [...command.matchAll(WORDS)].map(([, double, single, bare]) => double ?? single ?? bare!);
 
 function notionPage(url: string, text: string | undefined): NotionPage | null {
   const last = url.split(/[?#]/)[0]!.split("/").findLast(Boolean) ?? "";
@@ -73,16 +69,9 @@ export function findCitations(text: string): Citations {
   for (const line of text.split(/\r?\n/)) {
     if (FENCE.test(line)) fenced = !fenced;
     else if (!fenced) prose.push(line);
-    else if (COMMAND.test(line))
-      for (const word of words(line)) if (HAS_EXTENSION.test(word)) cite(word);
   }
   const written = prose.join("\n");
-  // Un lien entre accents graves est un exemple, pas un lien.
-  const plain = written.replace(INLINE_CODE, (_all, _ticks, code: string) => {
-    if (HAS_EXTENSION.test(code)) cite(code.trim());
-    if (/\s/.test(code)) for (const word of words(code)) if (HAS_EXTENSION.test(word)) cite(word);
-    return " ";
-  });
+  const plain = written.replace(INLINE_CODE, " ");
   for (const [, target] of plain.matchAll(WIKI_LINK)) cite(target!.replace(/\\$/, ""), true);
   const titles = new Map<string, string>();
   for (const [, label, quoted, bare] of written.matchAll(MARKDOWN_LINK))
@@ -118,7 +107,18 @@ async function citationsOf(path: string): Promise<Citations | null> {
 }
 
 const slashed = (path: string) => path.replaceAll("\\", "/").replace(/\/$/, "");
+const normal = (path: string) => slashed(NodePath.normalize(path));
 const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
+const isAbsolute = (path: string) => /^(?:[a-z]:)?\//i.test(path);
+
+/** `folder`, puis ceux au-dessus, jusqu'au second brain : les dossiers d'où un chemin écrit dedans peut partir. */
+function foldersAbove(folder: string) {
+  const parts = slashed(folder).split("/");
+  const brain = parts.indexOf(GRAPH_SECOND_BRAIN);
+  return parts
+    .slice(Math.max(0, brain))
+    .map((_, up) => parts.slice(0, parts.length - up).join("/"));
+}
 
 const isFile = (path: string) =>
   NodeFSP.stat(path).then(
@@ -140,7 +140,10 @@ function citedPath(target: string) {
     : path;
 }
 
-/** Trouve le fichier cité : depuis le dossier du fichier, puis en remontant, puis par la fin de son chemin. */
+/**
+ * Trouve le fichier cité : depuis le dossier du fichier, puis en remontant, puis par la fin de son chemin. Le
+ * fichier qui cite est dans `root`, ou ailleurs sur le disque avec un chemin complet.
+ */
 function createResolver(root: string, files: ReadonlyArray<string>) {
   const inside = new Map(files.map((path) => [path.toLowerCase(), path]));
   const byName = new Map<string, string[]>();
@@ -150,9 +153,7 @@ function createResolver(root: string, files: ReadonlyArray<string>) {
     if (same) same.push(path);
     else byName.set(name, [path]);
   }
-  const rootParts = root.split("/");
-  const brain = rootParts.indexOf(GRAPH_SECOND_BRAIN);
-  const topLength = brain === -1 ? rootParts.length : brain + 1;
+  const inBrain = root.split("/").includes(GRAPH_SECOND_BRAIN);
 
   const outside = new Map<string, Promise<string | null>>();
   const onDisk = (path: string) => {
@@ -170,10 +171,18 @@ function createResolver(root: string, files: ReadonlyArray<string>) {
     path.toLowerCase().startsWith(start)
       ? (inside.get(path.slice(start.length).toLowerCase()) ?? null)
       : onDisk(path);
-  const normal = (path: string) => slashed(NodePath.normalize(path));
+  const firstIn = async (folders: ReadonlyArray<string>, cited: string) => {
+    for (const folder of folders) {
+      const found = await lookUp(normal(`${folder}/${cited}`));
+      if (found !== null) return found;
+    }
+    return null;
+  };
 
   const resolve = async (from: string, cited: string) => {
-    if (/^(?:[a-z]:)?\//i.test(cited)) return lookUp(normal(cited));
+    if (isAbsolute(cited)) return lookUp(normal(cited));
+    if (isAbsolute(from))
+      return firstIn([...foldersAbove(folderOf(from)), ...foldersAbove(root)], cited);
     const fromFile = /^\.{1,2}\//.test(cited);
     if (fromFile) {
       const found = await lookUp(normal(`${root}/${folderOf(from)}/${cited}`));
@@ -193,10 +202,8 @@ function createResolver(root: string, files: ReadonlyArray<string>) {
         const found = inside.get(folder + end);
         if (found !== undefined) return found;
       }
-      for (let length = rootParts.length - 1; length >= topLength; length -= 1) {
-        const found = await lookUp(`${rootParts.slice(0, length).join("/")}/${cited}`);
-        if (found !== null) return found;
-      }
+      const found = inBrain ? await firstIn(foldersAbove(root).slice(1), cited) : null;
+      if (found !== null) return found;
     }
     // `TASKS.md` tout court : celui du plus petit dossier autour qui n'en a qu'un.
     for (const folder of above) {
@@ -222,33 +229,37 @@ function listFiles(tree: GraphFolder) {
   return files;
 }
 
-/** Le fichier où mène `[[target]]` écrit dans un fichier de `folder`, comme dans le graphe ; chemin complet. */
-export async function findLinked(folder: string, target: string): Promise<string | null> {
-  const parts = slashed(folder).split("/");
+/**
+ * Le fichier où mène `[[target]]` écrit dans un fichier de `folder`, comme dans le graphe ; chemin complet. `root` :
+ * le dossier d'où l'on regarde, quand le fichier est ailleurs (une mémoire de Claude qui cite le projet).
+ */
+export async function findLinked(
+  folder: string,
+  target: string,
+  root = folder,
+): Promise<string | null> {
   const cited = citedPath(target);
   if (cited === null) return null;
-  const brain = parts.indexOf(GRAPH_SECOND_BRAIN);
-  const topLength = brain === -1 ? 1 : brain + 1;
+  const folders = [...foldersAbove(folder), ...foldersAbove(root)];
   for (const wanted of [cited, `${cited}.md`]) {
-    const places = /^(?:[a-z]:)?\//i.test(wanted)
-      ? [wanted]
-      : parts.slice(topLength - 1).map((_, up) => {
-          return `${parts.slice(0, parts.length - up).join("/")}/${wanted}`;
-        });
-    for (const place of places) {
-      const path = slashed(NodePath.normalize(place));
+    for (const place of isAbsolute(wanted) ? [wanted] : folders.map((at) => `${at}/${wanted}`)) {
+      const path = normal(place);
       if (await isFile(path)) return path;
     }
   }
   // Un nom seul, comme dans Obsidian : il faut voir tous les fichiers.
-  if (brain === -1) return null;
-  const top = parts.slice(0, topLength).join("/");
+  const top = foldersAbove(folder).at(-1)!;
+  if (!top.endsWith(`/${GRAPH_SECOND_BRAIN}`)) return null;
   const files = listFiles((await scanFolder(top)).tree);
-  const from = [...parts.slice(topLength), "x"].join("/");
+  const from = `${slashed(folder).slice(top.length + 1)}/x`.replace(/^\//, "");
   const found = await createResolver(top, files)(from, { target, explicit: true });
-  return found && (/^(?:[a-z]:)?\//i.test(found) ? found : `${top}/${found}`);
+  return found && (isAbsolute(found) ? found : `${top}/${found}`);
 }
 
+/**
+ * Les liens d'un dossier. Un fichier cité hors du second brain (une mémoire, un skill) est lu à son tour, de lien en
+ * lien ; celui d'un autre projet ne l'est pas : ce projet a son propre graphe.
+ */
 export async function readLinks(folder: string, tree: GraphFolder): Promise<GraphLinks> {
   const root = slashed(folder);
   const files = listFiles(tree);
@@ -257,14 +268,18 @@ export async function readLinks(folder: string, tree: GraphFolder): Promise<Grap
   const links: Array<readonly [string, string]> = [];
   const notion = new Map<string, NotionPage>();
   let broken = 0;
+  const outside = new Set<string>();
   const read = async (path: string) => {
-    const citations = await citationsOf(`${root}/${path}`);
+    const citations = await citationsOf(isAbsolute(path) ? path : `${root}/${path}`);
     if (!citations) return;
     const seen = new Set<string>([path]);
     const link = (to: string) => {
       if (seen.has(to)) return;
       seen.add(to);
       links.push([path, to]);
+      const follows =
+        isAbsolute(to) && graphIsMarkdown(to) && !to.split("/").includes(GRAPH_SECOND_BRAIN);
+      if (follows && outside.size < MAX_FOLLOWED_OUTSIDE) outside.add(to);
     };
     for (const citation of citations.files) {
       const found = await resolve(path, citation);
@@ -280,6 +295,8 @@ export async function readLinks(folder: string, tree: GraphFolder): Promise<Grap
   const markdown = files.filter(graphIsMarkdown);
   for (let start = 0; start < markdown.length; start += FILES_AT_ONCE)
     await Promise.all(markdown.slice(start, start + FILES_AT_ONCE).map(read));
+  // La lecture d'un fichier en ajoute d'autres à la fin : la boucle les prend aussi.
+  for (const path of outside) await read(path);
   return {
     links,
     notion: Object.fromEntries(

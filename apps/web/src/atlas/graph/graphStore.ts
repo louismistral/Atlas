@@ -1,7 +1,14 @@
-// [Atlas] A35 : état des graphes. Chaque zone a son cadrage, ses dossiers ouverts et ses filtres ; ils restent
-// tant qu'Atlas est ouvert. Les derniers filtres choisis sont gardés sur l'appareil, pour les prochains graphes.
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import type { GraphScan, ScopedThreadRef } from "@t3tools/contracts";
+// [Atlas] A35 : état des graphes. Chaque graphe a ses réglages, ses bulles dépliées et son cadrage, quel que soit le
+// dossier au centre ; ils restent tant qu'Atlas est ouvert. Les derniers réglages choisis sont gardés sur l'appareil,
+// pour les prochains graphes.
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  type EnvironmentId,
+  type GraphFolder,
+  type GraphScan,
+  type ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -9,26 +16,25 @@ import { type DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { readDesktopPrimaryBearerToken } from "../../environments/primary/desktopAuth";
 import { resolvePrimaryEnvironmentHttpUrl } from "../../environments/primary/target";
 import { resolveStorage } from "../../lib/storage";
+import { useRightPanelStore } from "../../rightPanelStore";
 import { useProject, useQuietThreadShell } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
+import type { GraphCamera } from "./camera";
 import {
   buildGraph,
   DEFAULT_GRAPH_FILTERS,
+  fullPath,
   type GraphFilters,
   type GraphNode,
-  type GraphView,
+  pathInside,
 } from "./graph";
 import { type GraphData, readScan } from "./links";
 
-/** Point du graphe au centre du panneau, et zoom. */
-export interface GraphCamera {
-  readonly x: number;
-  readonly y: number;
-  readonly scale: number;
-}
-interface GraphPaneView extends GraphView {
-  /** Null : le graphe entier est cadré, et le reste quand le panneau change de taille. */
-  readonly camera: GraphCamera | null;
+interface GraphPaneView extends GraphFilters {
+  /** Dossiers dont la bulle « +N » est dépliée, en chemins complets. */
+  readonly expanded: ReadonlyArray<string>;
+  /** Le panneau latéral au moment où l'on a cliqué dans le vide : tant qu'il n'a pas changé, rien n'est sélectionné. */
+  readonly cleared: unknown;
 }
 /** Un graphe à l'écran : sa zone et son dossier. */
 export interface GraphPane {
@@ -46,8 +52,12 @@ interface GraphStore {
   readonly lastFolder: string;
   readonly lastSession: { readonly thread: ScopedThreadRef | null; readonly draft: DraftId | null };
   readonly reads: Readonly<Record<string, GraphRead>>;
-  /** Par graphe, et par dossier : la dernière vue de ce dossier, d'où part un nouveau graphe. */
+  /** Par dossier du haut : ses sous-dossiers, jusqu'aux projets. */
+  readonly folders: Readonly<Record<string, GraphFolder>>;
+  /** Par graphe. */
   readonly views: Readonly<Record<string, GraphPaneView>>;
+  /** Par graphe ; sans cadrage, le graphe entier est montré, et le reste quand le panneau change de taille. */
+  readonly cameras: Readonly<Record<string, GraphCamera | null>>;
 }
 
 export const useGraphStore = create<GraphStore>()(
@@ -57,15 +67,17 @@ export const useGraphStore = create<GraphStore>()(
       lastFolder: "",
       lastSession: { thread: null, draft: null },
       reads: {},
+      folders: {},
       views: {},
+      cameras: {},
     }),
     {
       name: "atlas:graph",
-      version: 3,
-      // Version 1 : d'autres familles, les filtres repartent de zéro. Version 2 : sans les liens.
+      version: 4,
+      // Version 1 : d'autres familles, les filtres repartent de zéro. Depuis, seulement des réglages en plus.
       migrate: (saved, version) => {
         const kept = saved as Pick<GraphStore, "filters" | "lastFolder" | "lastSession">;
-        const filters = { ...DEFAULT_GRAPH_FILTERS, ...(version === 2 && kept.filters) };
+        const filters = { ...DEFAULT_GRAPH_FILTERS, ...(version > 1 && kept.filters) };
         return { ...kept, filters };
       },
       storage: createJSONStorage(() =>
@@ -79,62 +91,78 @@ export const useGraphStore = create<GraphStore>()(
 export const useGraphRead = (folder: string) =>
   useGraphStore((state) => state.reads[folder]) ?? NOT_READ;
 
-export const viewKey = ({ id, folder }: GraphPane) => `${id}:${folder}`;
-const savedView = (state: GraphStore, pane: GraphPane) =>
-  state.views[viewKey(pane)] ?? state.views[pane.folder];
 const newView = (filters: GraphFilters): GraphPaneView => ({
   ...filters,
   expanded: [],
-  camera: null,
+  cleared: null,
 });
 
-export function useGraphView(pane: GraphPane) {
-  const saved = useGraphStore((state) => savedView(state, pane));
+export function useGraphView({ id }: GraphPane) {
+  const saved = useGraphStore((state) => state.views[id]);
   const filters = useGraphStore((state) => state.filters);
   return saved ?? newView(filters);
 }
-/** Sans changement, donne au graphe sa propre vue : il ne suit plus les autres graphes du même dossier. */
-export function updateGraphView(pane: GraphPane, change: Partial<GraphPaneView> = {}) {
+/** Sans changement, donne au graphe ses propres réglages : il ne suit plus les derniers choisis ailleurs. */
+export function updateGraphView({ id }: GraphPane, change: Partial<GraphPaneView> = {}) {
   useGraphStore.setState((state) => {
-    const view = { ...(savedView(state, pane) ?? newView(state.filters)), ...change };
-    return { views: { ...state.views, [viewKey(pane)]: view, [pane.folder]: view } };
+    const view = { ...(state.views[id] ?? newView(state.filters)), ...change };
+    return { views: { ...state.views, [id]: view } };
   });
 }
-/** `camera` : le cadrage à garder quand le changement ne déplace pas les points. */
-export function setGraphFilters(
-  pane: GraphPane,
-  change: Partial<GraphFilters>,
-  camera: GraphCamera | null = null,
-) {
-  updateGraphView(pane, { ...change, camera });
+export function setGraphFilters(pane: GraphPane, change: Partial<GraphFilters>) {
+  updateGraphView(pane, change);
   useGraphStore.setState((state) => ({ filters: { ...state.filters, ...change } }));
 }
 
-/** Déplie la bulle « +N » d'un dossier, sans que ce dossier bouge à l'écran. */
-export function expandGraphFolder(pane: GraphPane, node: GraphNode, camera: GraphCamera) {
+export const useGraphCamera = ({ id }: GraphPane) =>
+  useGraphStore((state) => state.cameras[id]) ?? null;
+/** Null : tout le graphe. */
+export const setGraphCamera = ({ id }: GraphPane, camera: GraphCamera | null) =>
+  useGraphStore.setState(({ cameras }) => ({ cameras: { ...cameras, [id]: camera } }));
+
+/** Les bulles dépliées du dossier au centre, en chemins depuis lui. */
+export const expandedInside = (folder: string, expanded: ReadonlyArray<string>) =>
+  expanded.flatMap((path) => pathInside(folder, path) ?? []);
+
+/** Déplie la bulle « +N » d'un dossier ; quand on a zoomé, ce dossier ne bouge pas à l'écran. */
+export function expandGraphFolder(pane: GraphPane, node: GraphNode, selected: string | null) {
   const state = useGraphStore.getState();
-  const view = savedView(state, pane);
+  const view = state.views[pane.id];
   const scan = state.reads[pane.folder]?.scan;
   if (!view || !scan) return;
   const { path } = node;
-  const next = { expanded: [...view.expanded, path] };
-  const moved = buildGraph(scan.tree, { ...view, ...next }).find(
-    (entry) => entry.kind === "folder" && entry.path === path,
-  );
-  updateGraphView(pane, {
-    ...next,
-    ...(moved && {
-      camera: {
-        x: camera.x + moved.x - node.x,
-        y: camera.y + moved.y - node.y,
-        scale: camera.scale,
-      },
-    }),
-  });
+  const expanded = [...view.expanded, fullPath(pane.folder, path)];
+  updateGraphView(pane, { expanded });
+  const camera = state.cameras[pane.id];
+  const moved = buildGraph(scan.tree, view, {
+    selected,
+    expanded: expandedInside(pane.folder, expanded),
+  }).find((entry) => entry.kind === "folder" && entry.path === path);
+  if (camera && moved)
+    setGraphCamera(pane, {
+      x: camera.x + moved.x - node.x,
+      y: camera.y + moved.y - node.y,
+      scale: camera.scale,
+    });
 }
 
 /** Les fichiers ouverts d'un graphe sont rangés dans le panneau latéral de T3 sous ce nom, puis sa zone. */
 export const GRAPH_PANEL = "atlas-graph:";
+export const graphPanelRef = (environmentId: EnvironmentId, id: string, top: string) =>
+  scopeThreadRef(environmentId, ThreadId.make(`${GRAPH_PANEL}${id}:${top}`));
+/** Montre un fichier, ou l'arborescence d'un dossier, dans le panneau latéral d'un graphe : il y est sélectionné. */
+export function openInGraphPanel(
+  panelRef: ScopedThreadRef,
+  pane: GraphPane,
+  path: string,
+  line?: number,
+) {
+  const top = panelRef.threadId.slice(`${GRAPH_PANEL}${pane.id}:`.length);
+  // Les fichiers ouverts partent du plus haut dossier ; plus haut encore, T3 les montre sans les modifier.
+  const shown = pathInside(top, path) ?? path;
+  useRightPanelStore.getState().openFile(panelRef, shown || ".", line, "preview");
+  updateGraphView(pane, { cleared: null });
+}
 export const folderName = (folder: string) => folder.split(/[\\/]/).findLast(Boolean) ?? "";
 
 /** Dossier de la dernière session ouverte ; null : aucun, « No project », ou sur un autre ordinateur. */
@@ -160,7 +188,7 @@ export function useFolderToOpen() {
 
 async function graphRequest(
   route: string,
-  params: { readonly path: string; readonly target?: string },
+  params: { readonly path: string; readonly target?: string; readonly root?: string },
   init?: RequestInit,
 ) {
   const token = await readDesktopPrimaryBearerToken();
@@ -197,6 +225,14 @@ export async function loadGraph(root: string) {
   }));
 }
 
+/** Les dossiers du second brain, jusqu'aux projets. */
+export async function loadFolders(top: string) {
+  const response = await graphRequest("/api/atlas/graph/folders", { path: top }).catch(() => null);
+  if (!response?.ok) return;
+  const folder = (await response.json()) as GraphFolder;
+  useGraphStore.setState(({ folders }) => ({ folders: { ...folders, [top]: folder } }));
+}
+
 const RETRY_MS = 10_000;
 /** Relit le dossier dès qu'un de ses markdown change, jusqu'à `signal`. */
 export async function followGraph(root: string, signal: AbortSignal) {
@@ -211,9 +247,9 @@ export async function followGraph(root: string, signal: AbortSignal) {
   }
 }
 
-/** Où mène `[[target]]`, écrit dans un fichier du dossier `from` ; chemin complet, avec `/`. */
-export const findLinkedFile = (from: string, target: string) =>
-  graphRequest("/api/atlas/graph/link", { path: from, target })
+/** Où mène `[[target]]`, écrit dans un fichier du dossier `from` et lu depuis `root` ; chemin complet, avec `/`. */
+export const findLinkedFile = (from: string, target: string, root: string) =>
+  graphRequest("/api/atlas/graph/link", { path: from, target, root })
     .then((response) => (response.status === 200 ? response.text() : null))
     .catch(() => null);
 

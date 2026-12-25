@@ -4,27 +4,37 @@ import * as NodeFS from "node:fs";
 import type { GraphFolder, GraphScan } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
 import { wordsHast } from "../../markdown/wordsHast";
+import { fitCamera, keepInPlace, zoomCamera } from "./camera";
 import { sortFolder } from "./families";
 import {
   buildGraph,
   childFolder,
   DEFAULT_GRAPH_FILTERS,
   filterCounts,
-  type GraphView,
+  folderToShow,
+  fullPath,
+  type GraphFilters,
   parentFolder,
-  pathFromTop,
+  pathInside,
+  soloFilter,
   topFolder,
 } from "./graph";
-import { type GraphPane, setGraphFilters, updateGraphView, useGraphStore } from "./graphStore";
-import { folderEdges, followLinks, linkGraph, linkSide, readScan } from "./links";
+import {
+  expandedInside,
+  expandGraphFolder,
+  setGraphCamera,
+  setGraphFilters,
+  updateGraphView,
+  useGraphStore,
+} from "./graphStore";
+import { folderEdges, followLinks, linkGraph, linkSide, missingFile, readScan } from "./links";
 import { noteLinkTarget, splitNoteLinks } from "./noteLinks";
 import { createSimulation } from "./simulation";
 
 const names = (count: number, extension: string) =>
   Array.from({ length: count }, (_, index) => `${index}${extension}`);
-const view = (over: Partial<GraphView> = {}): GraphView => ({
+const view = (over: Partial<GraphFilters> = {}): GraphFilters => ({
   ...DEFAULT_GRAPH_FILTERS,
-  expanded: [],
   ...over,
 });
 const SCANNED: GraphFolder = [
@@ -39,12 +49,15 @@ const TREE = sortFolder(SCANNED, "C:\\Projet");
 const EMPTY_SCAN: GraphScan = {
   tree: ["Projet", [], []],
   hidden: [],
+  repos: [],
   unreadable: 0,
   truncated: false,
   links: { links: [], notion: {}, broken: 0 },
 };
-const shown = (over?: Partial<GraphView>) =>
-  buildGraph(TREE, view(over)).map((node) => `${node.kind} ${node.path || "."} ${node.count}`);
+const shown = (over?: Partial<GraphFilters>, opened?: Parameters<typeof buildGraph>[2]) =>
+  buildGraph(TREE, view(over), opened).map(
+    (node) => `${node.kind} ${node.path || "."} ${node.count}`,
+  );
 
 it("montre les .md, même très profonds, et pas les dossiers qui n'en ont pas", () => {
   expect(shown()).toEqual([
@@ -131,20 +144,136 @@ it("remonte jusqu'au second brain, ou ailleurs jusqu'au dossier d'un projet, et 
   expect(topFolder(`${brain}\\Systems\\AI System`, ["C:/Users"])).toBe(brain);
   expect(topFolder(`${brain}\\Systems\\AI System`, [])).toBe(brain);
   expect(topFolder("E:\\seul\\x", [])).toBe("E:\\seul\\x");
-  expect(pathFromTop(brain, `${brain}\\Systems\\AI System`)).toBe("Systems/AI System/");
-  expect(pathFromTop(brain, brain)).toBe("");
+  expect(pathInside(brain, `${brain.toLowerCase()}/Systems/AI System/`)).toBe("Systems/AI System");
+  expect(pathInside(brain, brain)).toBe("");
+  expect(pathInside(brain, `${brain} Temp\\x`)).toBeNull();
+  expect(fullPath("C:\\x\\", "a/b.md")).toBe("C:/x/a/b.md");
+  expect(fullPath("C:\\x", "")).toBe("C:/x");
+  expect(fullPath("C:\\x", "C:/y/z.md")).toBe("C:/y/z.md");
   expect(childFolder(brain, "Systems/AI System")).toBe(`${brain}\\Systems\\AI System`);
 });
 
-it("regroupe les fichiers au-delà de 99 éléments, jusqu'à ce qu'on déplie", () => {
-  const drawn = (count: number, expanded: string[] = []) =>
-    buildGraph(sortFolder(["p", [], names(count, ".md")], "p"), view({ expanded })).map(
-      (node) => node.kind,
+it("choisit le dossier où montrer un fichier du chat : la session, son projet, ou le sien", () => {
+  const brain = "C:\\Users\\l\\00 - Second Brain";
+  const project = `${brain}\\Systems\\AI System`;
+  const show = (path: string, session = "") =>
+    folderToShow(path, session, ["D:\\", "D:\\jeu", `${brain}\\Systems`]);
+  expect(show(`${project}\\01 - Action\\TASKS.md`)).toBe(project);
+  expect(
+    show(`${project}/01 - Action/x/a.md`.replaceAll("\\", "/"), `${project}\\01 - Action`),
+  ).toBe(`${project}\\01 - Action`);
+  expect(show(`${brain}/note.md`)).toBe(brain);
+  expect(show(brain)).toBe(brain);
+  expect(show("D:/jeu/src/a.ts", project)).toBe("D:\\jeu");
+  expect(show("C:/Users/l/.claude/CLAUDE.md")).toBe("C:\\Users\\l\\.claude");
+});
+
+it("regroupe les fichiers au-delà du seuil, jusqu'à ce qu'on déplie ; le fichier regardé reste à part", () => {
+  const drawn = (
+    count: number,
+    opened?: Parameters<typeof buildGraph>[2],
+    over?: Partial<GraphFilters>,
+  ) =>
+    buildGraph(sortFolder(["p", [], names(count, ".md")], "p"), view(over), opened).map(
+      (node) => node.name,
     );
   expect(drawn(99)).toHaveLength(100);
-  expect(drawn(100)).toEqual(["folder", "more"]);
-  expect(drawn(100, [""])).toHaveLength(101);
+  expect(drawn(100)).toEqual(["p", "+100"]);
+  expect(drawn(100, { expanded: [""] })).toHaveLength(101);
+  expect(drawn(100, { selected: "7.md" })).toEqual(["p", "+99", "7.md"]);
+  expect(drawn(5, {}, { bundle: 4 })).toEqual(["p", "+5"]);
 });
+
+it("montre toujours le fichier ou le dossier regardé, même au fond, éteint ou sans rien de visible", () => {
+  const deep = "docs/deep/deeper/last/x.py";
+  expect(shown({ depth: 1 }, { selected: deep })).toEqual([
+    "folder . 4",
+    "folder docs 3",
+    "folder docs/deep 2",
+    "folder docs/deep/deeper 2",
+    "folder docs/deep/deeper/last 2",
+    "file docs/deep/deeper/last/règle.md 1",
+    `file ${deep} 1`,
+    "file docs/b.md 1",
+    "file CLAUDE.md 1",
+  ]);
+  expect(shown({ depth: 1 }, { selected: "photos" })).toContain("folder photos 0");
+  expect(shown({ depth: 1 }, { selected: "C:/ailleurs/x.md" })).toEqual(shown({ depth: 1 }));
+});
+
+it("cache Temp et les dépôts, sauf quand le centre du graphe est dedans", () => {
+  const folder: GraphFolder = [
+    "P",
+    [
+      ["99 - Temp", [["repo", [], ["t.md"]]], ["t.md"]],
+      ["00 - Repo", [["docs", [], ["r.md"]]], ["README.md", "r.md"]],
+      ["99 - Tempo", [], ["m.md"]],
+    ],
+    ["a.md"],
+  ];
+  const scan = { ...EMPTY_SCAN, tree: folder, repos: ["00 - Repo", "99 - Temp/repo"] };
+  const data = readScan(scan, "C:/99 - Temp/P");
+  const paths = (places: GraphFilters["places"]) =>
+    buildGraph(data.tree, view({ places, depth: 99 }))
+      .filter((node) => node.kind === "file")
+      .map((node) => node.path);
+  expect(paths([])).toEqual(["99 - Tempo/m.md", "a.md"]);
+  expect(paths(["temp"])).toEqual([
+    "99 - Temp/repo/t.md",
+    "99 - Temp/t.md",
+    "99 - Tempo/m.md",
+    "a.md",
+  ]);
+  expect(paths(["repos"])).toContain("00 - Repo/docs/r.md");
+  const counts = filterCounts(data.files.values(), view());
+  expect([...counts.places]).toEqual([
+    ["temp", 2],
+    ["repos", 3],
+  ]);
+  expect(counts.families.get("notes")).toBe(2);
+  // Par liens aussi.
+  expect(linkGraph(data, view()).nodes.map((node) => node.path)).toEqual([
+    "a.md",
+    "99 - Tempo/m.md",
+  ]);
+});
+
+it("Ctrl+clic isole un filtre ; le même encore remet les autres", () => {
+  const start = view({ families: ["notes", "design"], hiddenExtensions: [".psb"] });
+  const next = (from: GraphFilters, ...args: [Parameters<typeof soloFilter>[1], string[]]) => ({
+    ...from,
+    ...soloFilter(from, ...args),
+  });
+  const design = { row: "families", id: "design" } as const;
+  const notes = { row: "families", id: "notes" } as const;
+  const alone = next(start, design, ["notes", "design"]);
+  expect(alone.families).toEqual(["design"]);
+  // Un autre à la suite : ce qu'il faudra remettre reste l'état du début.
+  const other = next(alone, notes, ["design"]);
+  expect(other.families).toEqual(["notes"]);
+  expect(next(other, notes, ["notes"])).toEqual(start);
+  // Seul depuis toujours : il n'y a rien à remettre, tout s'allume.
+  expect(next(view(), notes, ["notes"]).families).toHaveLength(8);
+  // Une division éteint aussi les familles sans division.
+  const skills = { row: "divisions", id: "skills" } as const;
+  const onlySkills = next(start, skills, ["instructions", "skills"]);
+  expect(onlySkills.families).toEqual(["notes"]);
+  expect(shownFiles(onlySkills, ["TASKS.md", "SKILL.md", "a.psd"], "C:/skills/x")).toEqual([
+    "TASKS.md",
+    "SKILL.md",
+  ]);
+  expect(shownFiles(onlySkills, ["TASKS.md", "a.psd"], "C:/x")).toEqual([]);
+  expect(next(onlySkills, skills, ["skills"])).toEqual(start);
+  // Une extension isolée le reste dans un dossier qui en a d'autres.
+  const psd = { row: "extensions", id: ".psd" } as const;
+  const onlyPsd = next(start, psd, [".md", ".psd"]);
+  expect(shownFiles(onlyPsd, ["a.md", "b.psd", "c.ai", "d.psb"], "C:/x")).toEqual(["b.psd"]);
+  expect(next(onlyPsd, psd, [".psd"])).toEqual(start);
+});
+const shownFiles = (filters: GraphFilters, files: string[], path: string) =>
+  buildGraph(sortFolder(["x", [], files], path), filters)
+    .slice(1)
+    .map((node) => node.name);
 
 it("ne superpose jamais deux points, même très nombreux ou très inégaux", () => {
   const trees: GraphFolder[] = [
@@ -192,8 +321,8 @@ const LINKED = readScan(
 );
 
 it("mode Links : tous les markdown, orphelins compris, et seulement les autres fichiers cités", () => {
-  const drawn = (over: Partial<GraphView> = {}) => {
-    const { nodes, edges, main } = linkGraph(LINKED, view(over));
+  const drawn = (over: Partial<GraphFilters> = {}, extra: string | null = null) => {
+    const { nodes, edges, main } = linkGraph(LINKED, view(over), extra);
     const name = (index: number) => nodes[index]!.name;
     return {
       main: nodes[main]?.path,
@@ -224,6 +353,17 @@ it("mode Links : tous les markdown, orphelins compris, et seulement les autres f
   expect(notes.names).not.toContain("Page");
   // Sans les `CLAUDE.md`, le premier markdown du dossier prend le centre.
   expect(drawn({ hiddenDivisions: ["instructions"] }).main).toBe("zebra.md");
+  // Un fichier regardé que rien ne montrerait s'ajoute, avec ses liens ; les autres ne changent rien.
+  const missing = (path: string) => missingFile(LINKED, view(), path);
+  expect(["zebra.md", "C:/ailleurs/CLAUDE.md", "absent.md"].map(missing)).toEqual([
+    null,
+    null,
+    null,
+  ]);
+  expect(missing("b/pas cité.py")).toBe("b/pas cité.py");
+  expect(drawn({}, "b/pas cité.py").names).toContain("pas cité.py");
+  expect(missing("b/script.py")).toBe("b/script.py");
+  expect(drawn({}, "b/script.py").edges).toContain("CLAUDE.md > script.py");
   const { edges, main } = linkGraph(LINKED, view());
   expect(edges.flatMap((edge) => linkSide(edge, main) ?? [])).toMatchObject([
     { link: true, backlink: true },
@@ -232,7 +372,7 @@ it("mode Links : tous les markdown, orphelins compris, et seulement les autres f
 });
 
 it("mode Folders : un lien vers un fichier d'un dossier fermé mène à ce dossier, une seule fois", () => {
-  const drawn = (over: Partial<GraphView>) => {
+  const drawn = (over: Partial<GraphFilters>) => {
     const nodes = buildGraph(LINKED.tree, view(over));
     return folderEdges(LINKED, nodes, view(over))
       .map(({ from, to, both }) => `${nodes[from]!.path} ${both ? "<>" : ">"} ${nodes[to]!.path}`)
@@ -249,7 +389,7 @@ it("mode Folders : un lien vers un fichier d'un dossier fermé mène à ce dossi
 
 it("Links et Backlinks suivent les liens depuis le centre, de fichier en fichier", () => {
   const links = ["ab", "bc", "cb", "xb", "yz"].map((pair) => [pair[0]!, pair[1]!] as const);
-  const followed = (direction: GraphView["direction"], start = "a") =>
+  const followed = (direction: GraphFilters["direction"], start = "a") =>
     followLinks(links, start, direction).map((pair) => pair.join(""));
   expect(followed("both")).toEqual(["ab", "bc", "cb", "xb", "yz"]);
   expect(followed("links")).toEqual(["ab", "bc", "cb"]);
@@ -313,33 +453,78 @@ it("les forces s'arrêtent, gardent le principal au centre et ne superposent rie
   expect(settle().x).toEqual(x);
 });
 
-it("chaque graphe a sa vue ; un nouveau part de la dernière vue de son dossier, puis n'en dépend plus", () => {
-  const [a, b, c] = ["a", "b", "c"].map((id) => ({ id, folder: "C:/x" })) as [
-    GraphPane,
-    GraphPane,
-    GraphPane,
+it("le cadrage : la molette zoome sous le curseur, le panneau qui s'ouvre ne déplace rien", () => {
+  const camera = { x: 10, y: -20, scale: 0.5 };
+  const onScreen = (at: typeof camera, point: { x: number; y: number }, width: number) => [
+    (point.x - at.x) * at.scale + width / 2,
+    (point.y - at.y) * at.scale + 300,
   ];
-  const families = ({ id, folder }: GraphPane) =>
-    useGraphStore.getState().views[`${id}:${folder}`]?.families;
+  const under = { x: 10 + 120 / 0.5, y: -20 + 40 / 0.5 };
+  expect(onScreen(zoomCamera(camera, 2, { x: 120, y: 40 }), under, 800)).toEqual([520, 340]);
+  const [wide, narrow] = [
+    { width: 800, height: 600 },
+    { width: 400, height: 600 },
+  ];
+  const center = { x: 0, y: 0 };
+  expect(onScreen(keepInPlace(camera, wide, narrow, undefined), center, 400)).toEqual(
+    onScreen(camera, center, 800),
+  );
+  // Une ligne de filtres de plus, en haut : le centre reste à la même hauteur du bas.
+  const lower = keepInPlace(camera, wide, { width: 800, height: 540 }, undefined);
+  expect((0 - lower.y) * lower.scale + 270 - 540).toBe((0 - camera.y) * camera.scale + 300 - 600);
+  // Un fichier sélectionné que le panneau cacherait revient juste au bord ; un fichier déjà hors de vue, non.
+  const file = { x: 600, y: 0 };
+  expect(onScreen(keepInPlace(camera, wide, narrow, file), file, 400)[0]).toBe(310);
+  const far = { x: 5000, y: 0 };
+  expect(keepInPlace(camera, wide, narrow, far)).toEqual(
+    keepInPlace(camera, wide, narrow, undefined),
+  );
+  // Tout le graphe : au milieu, ou à droite de la petite arborescence quand il y a la place, quel que soit son étendue.
+  const fitted = (width: number, depth: number) => {
+    const at = fitCamera(buildGraph(TREE, view({ depth })), { width, height: 600 });
+    return Math.round(onScreen(at, center, width)[0]!);
+  };
+  expect([fitted(600, 1), fitted(600, 99)]).toEqual([300, 300]);
+  expect([fitted(1000, 1), fitted(1000, 99)]).toEqual([550, 550]);
+  expect([fitted(2000, 1), fitted(2000, 99)]).toEqual([1000, 1000]);
+});
+
+it("les réglages, les bulles et le cadrage sont au graphe, pas au dossier", () => {
+  const [a, b] = [
+    { id: "a", folder: "C:\\x" },
+    { id: "b", folder: "C:\\x" },
+  ];
+  const state = (id: string) => useGraphStore.getState().views[id]!;
   updateGraphView(a);
-  setGraphFilters(a, { families: ["assets"] });
+  setGraphFilters(a, { families: ["assets"], depth: 2 });
+  setGraphCamera(a, { x: 1, y: 2, scale: 3 });
+  // Un nouveau graphe part des derniers réglages choisis, puis n'en dépend plus.
   updateGraphView(b);
-  expect(families(b)).toEqual(["assets"]);
-  setGraphFilters(a, { families: ["code"] });
-  expect([families(a), families(b)]).toEqual([["code"], ["assets"]]);
-  // Un autre dossier reprend les derniers filtres choisis, pas la vue de celui-ci.
-  updateGraphView(a, { expanded: ["photos"] });
-  updateGraphView({ ...c, folder: "C:/y" });
-  expect(useGraphStore.getState().views["c:C:/y"]).toMatchObject({
-    families: ["code"],
-    expanded: [],
-  });
+  setGraphFilters(b, { families: ["code"] });
+  expect([state("a").families, state("b").families]).toEqual([["assets"], ["code"]]);
+  // Le même graphe, sur un autre dossier.
+  updateGraphView({ ...a, folder: "C:\\x\\sub" });
+  expect(state("a")).toMatchObject({ families: ["assets"], depth: 2 });
+  expect(useGraphStore.getState().cameras).toEqual({ a: { x: 1, y: 2, scale: 3 } });
+  // Une bulle dépliée le reste, vue depuis le dossier du dessus ou depuis elle-même.
+  const scan = readScan(
+    { ...EMPTY_SCAN, tree: ["x", [["sub", [], names(100, ".png")]], []] },
+    a.folder,
+  );
+  useGraphStore.setState({ reads: { [a.folder]: { scan, failed: false } } });
+  const sub = buildGraph(scan.tree, state("a")).find((node) => node.path === "sub")!;
+  expandGraphFolder(a, sub, null);
+  expect(expandedInside("C:\\x", state("a").expanded)).toEqual(["sub"]);
+  expect(expandedInside("C:\\x\\sub", state("a").expanded)).toEqual([""]);
+  expect(expandedInside("C:\\y", state("a").expanded)).toEqual([]);
 });
 
 it("le graphe est branché", () => {
   const read = (path: string) => NodeFS.readFileSync(new URL(path, import.meta.url), "utf8");
   expect(read("../../components/Sidebar.tsx")).toContain("<GraphSidebarRow />");
   expect(read("../panes/AtlasPanes.tsx")).toContain("<AtlasGraphPane");
+  expect(read("../../components/ChatMarkdown.tsx")).toContain("MarkdownFileLinkWithGraph as ");
+  expect(read("../../components/ChatMarkdown.tsx")).toContain("<NoteLink ");
   expect(read("../../components/ThreadRouteView.tsx")).toContain("routeGraph={");
   expect(read("../../routes/_chat.tsx")).toContain("useShownGraph(modalOpen)");
   expect(read("../../../../server/src/server.ts")).toContain("AtlasGraphRoute.layer");

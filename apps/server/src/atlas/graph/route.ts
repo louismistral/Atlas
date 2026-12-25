@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- chemins absolus de Windows et lancement de l'explorateur.
-// [Atlas] A35 : routes du panneau Graph. Lire un dossier et ses liens, attendre qu'un markdown y change, trouver où
-// mène un lien, ouvrir un fichier dans son logiciel.
+// [Atlas] A35 : routes du panneau Graph. Lire un dossier et ses liens, lister les dossiers du haut, attendre qu'un
+// markdown change, trouver où mène un lien, ouvrir un fichier dans son logiciel.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
@@ -20,17 +20,18 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { authenticateRawRouteWithScope } from "../../http.ts";
 import { requestUrl } from "../../requestUrl.ts";
 import { findLinked, readLinks, watchMarkdown } from "./links.ts";
-import { scanFolder } from "./scan.ts";
+import { listFolders, scanFolder } from "./scan.ts";
 
 const searchParam = Effect.fnUntraced(function* (name: string) {
   const request = yield* HttpServerRequest.HttpServerRequest;
   return Option.getOrUndefined(requestUrl(request))?.searchParams.get(name) ?? "";
 });
 // Un chemin réseau enverrait le compte Windows au serveur nommé.
-const absolutePathParam = Effect.gen(function* () {
-  const path = yield* searchParam("path");
+const folderParam = Effect.fnUntraced(function* (name: string) {
+  const path = yield* searchParam(name);
   return NodePath.isAbsolute(path) && !isNetworkPath(path) ? path : null;
 });
+const absolutePathParam = folderParam("path");
 
 const scanJson = (path: string) =>
   scanFolder(path)
@@ -51,6 +52,20 @@ const scanRoute = HttpRouter.add(
     return body === null
       ? HttpServerResponse.empty({ status: 404 })
       : HttpServerResponse.text(body, { contentType: "application/json" });
+  }),
+);
+
+const FOLDER_LEVELS = 2;
+const toJson = (value: unknown) => JSON.stringify(value);
+const foldersRoute = HttpRouter.add(
+  "GET",
+  "/api/atlas/graph/folders",
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthFilesystemReadScope);
+    const path = yield* absolutePathParam;
+    if (path === null) return HttpServerResponse.empty({ status: 400 });
+    const body = yield* Effect.promise(() => listFolders(path, FOLDER_LEVELS).then(toJson));
+    return HttpServerResponse.text(body, { contentType: "application/json" });
   }),
 );
 
@@ -81,9 +96,12 @@ const linkRoute = HttpRouter.add(
   Effect.gen(function* () {
     yield* authenticateRawRouteWithScope(AuthFilesystemReadScope);
     const folder = yield* absolutePathParam;
+    const root = yield* folderParam("root");
     const target = yield* searchParam("target");
     if (folder === null) return HttpServerResponse.empty({ status: 400 });
-    const path = yield* Effect.promise(() => findLinked(folder, target).catch(() => null));
+    const path = yield* Effect.promise(() =>
+      findLinked(folder, target, root ?? folder).catch(() => null),
+    );
     return path === null
       ? HttpServerResponse.empty({ status: 404 })
       : HttpServerResponse.text(path);
@@ -118,4 +136,4 @@ const openRoute = HttpRouter.add(
   }),
 );
 
-export const layer = Layer.mergeAll(scanRoute, changesRoute, linkRoute, openRoute);
+export const layer = Layer.mergeAll(scanRoute, foldersRoute, changesRoute, linkRoute, openRoute);

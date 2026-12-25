@@ -3,22 +3,26 @@ import { graphOpensOutside } from "@t3tools/contracts";
 import { useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 
 import { observeResize } from "../../lib/observeResize";
+import { clampScale, fitCamera, type GraphCamera, keepInPlace, zoomCamera } from "./camera";
 import type { GraphFamily } from "./families";
-import type { GraphFilters, GraphNode } from "./graph";
+import { type GraphFilters, type GraphNode, isElsewhere } from "./graph";
 import {
   expandGraphFolder,
-  type GraphCamera,
   type GraphPane,
-  updateGraphView,
+  setGraphCamera,
+  useGraphCamera,
   useGraphView,
 } from "./graphStore";
-import { isElsewhere, linkSide } from "./links";
+import { linkSide } from "./links";
 import type { GraphEdge } from "./simulation";
 
 const HIT_SLOP = 10;
 const EDGES_AT_ONCE = 200;
 // Laisse au double-clic le temps d'arriver avant que l'aperçu ne décale le graphe sous le curseur.
 const DOUBLE_CLICK_MS = 250;
+/** Le zoom rejoint ce que demande la molette : les deux tiers du chemin en ce temps. */
+const ZOOM_MS = 70;
+const DIM = 0.2;
 
 /** Couleurs lues sur des éléments cachés : le canvas ne comprend pas les variables du thème. */
 const COLOR_CLASSES = {
@@ -56,12 +60,8 @@ function baseSize({ kind, level, degree }: GraphNode) {
 const nodeSize = (node: GraphNode, scale: number) =>
   baseSize(node) * Math.max(0.55, Math.min(1.25, scale));
 
-/** Cadre tout le graphe, avec la place des noms de part et d'autre du dernier cercle. */
-function fitCamera(nodes: ReadonlyArray<GraphNode>, width: number, height: number): GraphCamera {
-  const reach = nodes.reduce((max, node) => Math.max(max, node.radius), 1);
-  const free = Math.min(width - 2 * Math.min(110, width * 0.2), height - 60);
-  return { x: 0, y: 0, scale: Math.min(1.5, Math.max(0.03, free / 2 / reach)) };
-}
+const isAt = ({ kind, path }: GraphNode, selected: string | null) =>
+  path === selected && (kind === "file" || kind === "folder");
 
 function draw(
   canvas: HTMLCanvasElement,
@@ -100,28 +100,6 @@ function draw(
 
   const trail = new Set<GraphNode>();
   for (let node = focus; node; node = node.parent) trail.add(node);
-  for (const node of nodes) {
-    const { parent } = node;
-    if (!parent) continue;
-    const lit = trail.has(node);
-    const middle = ((parent.radius + node.radius) / 2) * scale;
-    const bend = (angle: number): [number, number] => [
-      centerX + Math.cos(angle) * middle,
-      centerY + Math.sin(angle) * middle,
-    ];
-    context.strokeStyle = lit ? colors.foreground : colors.muted;
-    context.globalAlpha = lit ? 1 : 0.32;
-    context.lineWidth = lit ? 1.6 : 1;
-    context.beginPath();
-    context.moveTo(centerX + parent.x * scale, centerY + parent.y * scale);
-    const end: [number, number] = [centerX + node.x * scale, centerY + node.y * scale];
-    if (parent.level === 0) context.lineTo(...end);
-    else context.bezierCurveTo(...bend(parent.angle), ...bend(node.angle), ...end);
-    context.stroke();
-  }
-  context.globalAlpha = 1;
-
-  // Les liens du point survolé ressortent.
   const watched = focus === null ? -1 : nodes.indexOf(focus);
   const near = new Set<GraphNode>();
   const reached = new Set<GraphNode>();
@@ -133,6 +111,36 @@ function draw(
     if (side) near.add(nodes[side.other]!);
     reached.add(nodes[edge.from]!).add(nodes[edge.to]!);
   }
+  // Un dossier survolé garde tout ce qu'il contient. Un parent vient toujours avant ses enfants.
+  const within = new Set<GraphNode | null>(focus && [focus]);
+  for (const node of nodes) if (node.parent && within.has(node.parent)) within.add(node);
+  /** Survoler un point efface ceux qui ne lui sont pas liés ; suivre un sens, ceux qu'on n'atteint pas. */
+  const isDim = (node: GraphNode) =>
+    focus
+      ? !trail.has(node) && !near.has(node) && !within.has(node)
+      : byLinks && direction !== "both" && node.level > 0 && !reached.has(node);
+
+  for (const node of nodes) {
+    const { parent } = node;
+    if (!parent) continue;
+    const lit = trail.has(node);
+    const middle = ((parent.radius + node.radius) / 2) * scale;
+    const bend = (angle: number): [number, number] => [
+      centerX + Math.cos(angle) * middle,
+      centerY + Math.sin(angle) * middle,
+    ];
+    context.strokeStyle = lit ? colors.foreground : colors.muted;
+    context.globalAlpha = lit ? 1 : focus && !within.has(node) ? 0.1 : 0.32;
+    context.lineWidth = lit ? 1.6 : 1;
+    context.beginPath();
+    context.moveTo(centerX + parent.x * scale, centerY + parent.y * scale);
+    const end: [number, number] = [centerX + node.x * scale, centerY + node.y * scale];
+    if (parent.level === 0) context.lineTo(...end);
+    else context.bezierCurveTo(...bend(parent.angle), ...bend(node.angle), ...end);
+    context.stroke();
+  }
+  context.globalAlpha = 1;
+
   const drawEdges = (drawn: ReadonlyArray<GraphEdge>, arrows: boolean) => {
     const lines = new Path2D();
     const heads = new Path2D();
@@ -179,12 +187,21 @@ function draw(
   context.lineWidth = 1.5;
   context.globalAlpha = 0.95;
   drawEdges(strong, true);
-  context.globalAlpha = 1;
-  /** Survoler un point efface ceux qui ne lui sont pas liés ; suivre un sens, ceux qu'on n'atteint pas. */
-  const isDim = (node: GraphNode) =>
-    byLinks &&
-    node !== focus &&
-    (focus ? !near.has(node) : direction !== "both" && node.level > 0 && !reached.has(node));
+
+  const target = nodes.find((node) => isAt(node, selected));
+  if (target) {
+    const x = centerX + target.x * scale;
+    const y = centerY + target.y * scale;
+    context.beginPath();
+    context.moveTo(x, 0);
+    context.lineTo(x, height);
+    context.moveTo(0, y);
+    context.lineTo(width, y);
+    context.strokeStyle = colors.foreground;
+    context.lineWidth = 1;
+    context.globalAlpha = 0.4;
+    context.stroke();
+  }
 
   const fontFamily = view.getComputedStyle(canvas).fontFamily;
   const onScreen: Array<{ node: GraphNode; x: number; y: number; radius: number }> = [];
@@ -194,7 +211,13 @@ function draw(
     if (x < -60 || y < -20 || x > width + 60 || y > height + 20) continue;
     const radius = nodeSize(node, scale);
     onScreen.push({ node, x, y, radius });
-    context.globalAlpha = isDim(node) ? 0.25 : 1;
+    context.globalAlpha = isDim(node) ? DIM : 1;
+    if (node === target) {
+      circle(x, y, radius + 3);
+      context.strokeStyle = colors.foreground;
+      context.lineWidth = 1.5;
+      context.stroke();
+    }
     if (node.kind === "notion") {
       context.beginPath();
       context.roundRect(x - radius, y - radius, radius * 2, radius * 2, radius * 0.35);
@@ -235,12 +258,6 @@ function draw(
         context.stroke();
         context.setLineDash([]);
       }
-      if (node.path === selected) {
-        circle(x, y, radius + 3);
-        context.strokeStyle = colors.foreground;
-        context.lineWidth = 1.5;
-        context.stroke();
-      }
       continue;
     }
     circle(x, y, radius);
@@ -254,9 +271,9 @@ function draw(
   }
 
   // Les noms qui se chevaucheraient attendent le zoom ; la branche survolée et les dossiers passent d'abord.
-  context.globalAlpha = 1;
-  const rank = ({ node }: { node: GraphNode }) => {
-    if (trail.has(node) || node.path === selected) return node.level;
+  const rank = ({ node }: { node: GraphNode }): number => {
+    if (trail.has(node) || node === target) return node.level;
+    if (isDim(node)) return 1000 + node.level - (node.degree ?? 0);
     if (byLinks) return node.level === 0 ? 1 : (near.has(node) ? 100 : 200) - (node.degree ?? 0);
     return (node.kind === "file" ? 200 : 100) + node.level;
   };
@@ -268,8 +285,7 @@ function draw(
   context.strokeStyle = colors.background;
   // De loin, un grand graphe de liens ne nomme que ses fichiers les plus liés ; zoomer montre les autres.
   const isNamed = ({ node }: { node: GraphNode }) =>
-    !isDim(node) &&
-    (!byLinks || scale > 0.5 || (node.degree ?? 0) >= 4 / scale || rank({ node }) < 100);
+    !byLinks || scale > 0.5 || (node.degree ?? 0) >= 4 / scale || rank({ node }) < 100;
   const named = onScreen.filter(isNamed).toSorted((a, b) => rank(a) - rank(b));
   for (const { node, x, y, radius } of named) {
     const lit = trail.has(node);
@@ -302,6 +318,7 @@ function draw(
     )
       continue;
     taken.push(box);
+    context.globalAlpha = isDim(node) ? DIM : 1;
     context.strokeText(label, left, top);
     context.fillStyle =
       node.kind === "file" && node.level > 0 && !lit && !near.has(node)
@@ -316,8 +333,8 @@ export function GraphCanvas(props: {
   readonly nodes: ReadonlyArray<GraphNode>;
   readonly edges: ReadonlyArray<GraphEdge>;
   readonly selected: string | null;
-  /** Clic sur un fichier ou une page Notion. */
-  readonly onSelect: (node: GraphNode) => void;
+  /** Clic sur un fichier, un dossier ou une page Notion ; null : dans le vide. */
+  readonly onSelect: (node: GraphNode | null) => void;
   readonly onOpenOutside: (path: string) => void;
   /** Double-clic sur un dossier : il devient le centre ; `""`, le centre lui-même : on remonte. */
   readonly onCenter: (path: string) => void;
@@ -326,6 +343,10 @@ export function GraphCanvas(props: {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const colorsRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; camera: GraphCamera; moved: boolean } | null>(null);
+  /** Le zoom demandé, tant qu'il n'est pas atteint. */
+  const zooming = useRef<{ scale: number; at: { x: number; y: number }; time: number } | null>(
+    null,
+  );
   const dragged = useRef(false);
   const click = useRef<{
     node: GraphNode;
@@ -334,8 +355,10 @@ export function GraphCanvas(props: {
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [hovered, setHovered] = useState<string | null>(null);
   const view = useGraphView(pane);
-  const camera = view.camera ?? fitCamera(nodes, size.width, size.height);
-  const setCamera = (next: GraphCamera) => updateGraphView(pane, { camera: next });
+  const saved = useGraphCamera(pane);
+  const camera = saved ?? fitCamera(nodes, size);
+  const drawn = useRef(camera);
+  const setCamera = (next: GraphCamera) => setGraphCamera(pane, next);
   const focusIndex = hovered === null ? -1 : nodes.findIndex((node) => keyOf(node) === hovered);
   const focus = nodes[focusIndex] ?? null;
   const sides = focus ? edges.flatMap((edge) => linkSide(edge, focusIndex) ?? []) : [];
@@ -353,13 +376,23 @@ export function GraphCanvas(props: {
         getComputedStyle(swatches.children[index]!).color,
       ]),
     ) as Colors;
+    drawn.current = camera;
     draw(canvas, colors, nodes, edges, view, camera, size, focus, selected);
   });
 
+  const onResize = useRef<(next: typeof size) => void>(setSize);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- la mesure du panneau arrive hors de React et part du dernier cadrage
+  useLayoutEffect(() => {
+    onResize.current = (next) => {
+      const target = nodes.find((node) => isAt(node, selected));
+      if (saved && size.width > 0) setCamera(keepInPlace(saved, size, next, target));
+      setSize(next);
+    };
+  });
   const measure = (host: HTMLDivElement | null) => {
     if (!host) return;
     return observeResize(host, () =>
-      setSize({ width: host.clientWidth, height: host.clientHeight }),
+      onResize.current({ width: host.clientWidth, height: host.clientHeight }),
     );
   };
 
@@ -371,13 +404,26 @@ export function GraphCanvas(props: {
       y: event.clientY - box.top - size.height / 2,
     };
   };
-  const zoom = (factor: number, at = { x: 0, y: 0 }) => {
-    const scale = Math.max(0.03, Math.min(6, camera.scale * factor));
-    setCamera({
-      x: camera.x + at.x / camera.scale - at.x / scale,
-      y: camera.y + at.y / camera.scale - at.y / scale,
-      scale,
-    });
+  const glide = (time: number) => {
+    const goal = zooming.current;
+    if (!goal) return;
+    const from = drawn.current;
+    const left = Math.log(goal.scale / from.scale);
+    const isDone = Math.abs(left) < 0.002;
+    const part = 1 - Math.exp(Math.min(0, goal.time - time) / ZOOM_MS);
+    zooming.current = isDone ? null : { ...goal, time };
+    setCamera(zoomCamera(from, isDone ? goal.scale : from.scale * Math.exp(left * part), goal.at));
+    if (!isDone) requestAnimationFrame(glide);
+  };
+  const zoom = (factor: number, at: { x: number; y: number }) => {
+    const goal = zooming.current;
+    const scale = clampScale((goal?.scale ?? camera.scale) * factor);
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      setCamera(zoomCamera(camera, scale, at));
+      return;
+    }
+    zooming.current = { scale, at, time: goal?.time ?? performance.now() };
+    if (!goal) requestAnimationFrame(glide);
   };
   const nodeAt = (event: { clientX: number; clientY: number }) => {
     const { x, y } = offset(event);
@@ -408,7 +454,10 @@ export function GraphCanvas(props: {
     if (!canvas) return;
     const listener = (event: WheelEvent) => onWheel.current(event);
     canvas.addEventListener("wheel", listener, { passive: false });
-    return () => canvas.removeEventListener("wheel", listener);
+    return () => {
+      zooming.current = null;
+      canvas.removeEventListener("wheel", listener);
+    };
   };
 
   const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
@@ -427,31 +476,27 @@ export function GraphCanvas(props: {
   };
   const onClick = (event: { clientX: number; clientY: number; detail: number }) => {
     if (dragged.current) return;
-    if (event.detail > 1) {
+    // Des clics qui s'enchaînent se comptent 1, 2, 3, 4 : chaque nombre pair finit un double-clic.
+    if (event.detail % 2 === 0) {
       const last = click.current;
       click.current = null;
-      if (last?.node.kind === "folder") {
-        props.onCenter(last.node.path);
-      } else if (last?.node.kind === "file" && graphOpensOutside(last.node.name)) {
-        clearTimeout(last.timer);
+      clearTimeout(last?.timer);
+      if (last?.node.kind === "folder") props.onCenter(last.node.path);
+      else if (last?.node.kind === "file" && graphOpensOutside(last.node.name))
         props.onOpenOutside(last.node.path);
-      }
       return;
     }
     const node = nodeAt(event);
-    click.current = node && { node };
-    if (!node) return;
-    if (node.kind === "file" || node.kind === "notion") {
-      const select = () => props.onSelect(node);
-      click.current = {
-        node,
-        timer: setTimeout(
-          select,
-          node.kind === "file" && graphOpensOutside(node.name) ? DOUBLE_CLICK_MS : 0,
-        ),
-      };
+    click.current = null;
+    if (!node) {
+      props.onSelect(null);
     } else if (node.kind === "more") {
-      expandGraphFolder(pane, node.parent!, camera);
+      expandGraphFolder(pane, node.parent!, selected);
+    } else {
+      const hasDoubleClick =
+        node.kind === "folder" || (node.kind === "file" && graphOpensOutside(node.name));
+      const timer = setTimeout(() => props.onSelect(node), hasDoubleClick ? DOUBLE_CLICK_MS : 0);
+      click.current = { node, timer };
     }
   };
 
@@ -471,6 +516,7 @@ export function GraphCanvas(props: {
         onPointerDown={(event) => {
           if (event.button !== 0) return;
           event.currentTarget.setPointerCapture(event.pointerId);
+          zooming.current = null;
           drag.current = { x: event.clientX, y: event.clientY, camera, moved: false };
         }}
         onPointerMove={onPointerMove}

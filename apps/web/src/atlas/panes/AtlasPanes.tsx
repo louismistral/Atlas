@@ -15,9 +15,19 @@ import { ComposerHandleContext } from "../../composerHandleContext";
 import { getLocalStorageItem, useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
-import { useThreadShell } from "../../state/entities";
+import { readProjects, useThreadShell } from "../../state/entities";
+import { readPrimaryEnvironmentId } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { folderName, GRAPH_PANEL, useFolderToOpen, useGraphStore } from "../graph/graphStore";
+import { folderToShow, pathInside, topFolder } from "../graph/graph";
+import {
+  folderName,
+  GRAPH_PANEL,
+  graphPanelRef,
+  openInGraphPanel,
+  setGraphCamera,
+  useFolderToOpen,
+  useGraphStore,
+} from "../graph/graphStore";
 import {
   addGraph,
   closePane,
@@ -69,6 +79,7 @@ interface Ctx {
   readonly routeView: ReactNode;
   readonly activate: (leaf: LeafPane, refocus: boolean) => void;
   readonly addGraph: () => void;
+  readonly openInGraph: (from: LeafPane, path: string, line?: number) => void;
   readonly close: (leaf: LeafPane) => void;
   readonly single: boolean;
   readonly mosaic: RefObject<HTMLDivElement | null>;
@@ -150,6 +161,28 @@ export function AtlasPanes(props: {
     save(addGraph(state, folder, { split: newId(), leaf: newId() }));
     void navigate({ to: "/graph", search: { folder } });
   };
+  // La session d'où l'on clique garde la main : on lit le fichier à côté sans la quitter.
+  const openInGraph: Ctx["openInGraph"] = (from, path, line) => {
+    const environmentId = readPrimaryEnvironmentId();
+    if (environmentId === null) return;
+    const projects = readProjects().map((project) => project.workspaceRoot);
+    const graphs = leaves(state.root).filter((leaf) => leaf.graph !== undefined);
+    const holds = (folder: string | undefined) =>
+      folder !== undefined && folder !== "" && pathInside(folder, path) !== null;
+    const shown = graphs.find((leaf) => holds(leaf.graph)) ?? graphs[0];
+    const folder =
+      shown?.graph && holds(shown.graph) ? shown.graph : folderToShow(path, folderToOpen, projects);
+    const id = shown?.id ?? newId();
+    const { root } =
+      shown === undefined
+        ? addGraph(state, folder, { split: newId(), leaf: id })
+        : setLeaf(state, id, { thread: null, graph: folder });
+    save({ root, active: from.id });
+    const pane = { id, folder };
+    const panelRef = graphPanelRef(environmentId, id, topFolder(folder, projects));
+    setGraphCamera(pane, null);
+    openInGraphPanel(panelRef, pane, path, line);
+  };
   const close = (leaf: LeafPane) => {
     const next = closePane(state, leaf.id);
     save(next);
@@ -164,6 +197,7 @@ export function AtlasPanes(props: {
     routeView: props.children,
     activate,
     addGraph: openGraph,
+    openInGraph,
     close,
     single,
     mosaic,
@@ -417,7 +451,15 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
           ctx.activate(leaf, (event.target as HTMLElement).closest(EDITABLE) !== null)
         }
       >
-        <PaneActionsContext value={{ split, addGraph: ctx.addGraph }}>{content}</PaneActionsContext>
+        <PaneActionsContext
+          value={{
+            split,
+            addGraph: ctx.addGraph,
+            openInGraph: (path, line) => ctx.openInGraph(leaf, path, line),
+          }}
+        >
+          {content}
+        </PaneActionsContext>
       </div>
     </section>
   );

@@ -5,7 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { graphOpensOutside } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
-import { scanFolder } from "./scan.ts";
+import { listFolders, scanFolder } from "./scan.ts";
 
 async function folderWith(files: ReadonlyArray<string>) {
   const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "atlas-graph-"));
@@ -17,7 +17,7 @@ async function folderWith(files: ReadonlyArray<string>) {
   return { root, [Symbol.asyncDispose]: () => NodeFSP.rm(root, { recursive: true, force: true }) };
 }
 
-it("lit tous les niveaux, sans les dossiers techniques ni les raccourcis de dossier", async () => {
+it("lit tous les niveaux, sans les dossiers techniques ni une jonction qui boucle", async () => {
   await using folder = await folderWith([
     "CLAUDE.md",
     "a/b/c/d/é # 100%.md",
@@ -34,9 +34,43 @@ it("lit tous les niveaux, sans les dossiers techniques ni les raccourcis de doss
       ["CLAUDE.md"],
     ],
     hidden: [".git", "node_modules"],
+    repos: ["a"],
     unreadable: 0,
     truncated: false,
   });
+});
+
+it("suit une fois un dossier relié qui est ailleurs, pas un endroit du second brain", async () => {
+  await using brain = await folderWith([
+    "00 - Second Brain/Projet/a.md",
+    "00 - Second Brain/Autre/b.md",
+  ]);
+  await using cloud = await folderWith(["annonce/published.md"]);
+  const project = NodePath.join(brain.root, "00 - Second Brain", "Projet");
+  const link = (target: string, ...name: ReadonlyArray<string>) =>
+    NodeFSP.symlink(target, NodePath.join(...name), "junction");
+  await link(cloud.root, project, "produits");
+  await link(NodePath.join(project, "..", "Autre"), project, "voisin");
+  await link(cloud.root, cloud.root, "annonce", "boucle");
+  await link(brain.root, cloud.root, "retour");
+  expect((await scanFolder(project)).tree).toEqual([
+    "Projet",
+    [["produits", [["annonce", [], ["published.md"]]], []]],
+    ["a.md"],
+  ]);
+});
+
+it("liste les dossiers du haut, sans leurs fichiers ni les dossiers cachés", async () => {
+  await using folder = await folderWith([
+    "A/p/x/1.md",
+    "A/.git/config",
+    "B/node_modules/x.md",
+    "c",
+  ]);
+  expect((await listFolders(folder.root, 2))[1]).toEqual([
+    ["A", [["p", [], []]], []],
+    ["B", [], []],
+  ]);
 });
 
 it("s'arrête à la limite et le dit", async () => {
