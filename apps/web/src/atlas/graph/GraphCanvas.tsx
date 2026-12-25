@@ -10,6 +10,7 @@ import {
   betweenCameras,
   clampScale,
   fitCamera,
+  fitReach,
   type GraphCamera,
   keepInPlace,
   zoomCamera,
@@ -24,6 +25,7 @@ import {
   useGraphView,
 } from "./graphStore";
 import { linkSide } from "./links";
+import type { GraphLook } from "./looks/look";
 import { type GraphScene, moveScene, sceneOf } from "./motion";
 import type { GraphEdge } from "./simulation";
 
@@ -48,9 +50,10 @@ const COLOR_CLASSES = {
   muted: "text-muted-foreground",
   border: "text-border",
   link: "text-[#7c3aed] dark:text-[#a78bfa]",
+  accent: "text-[#d92d3a] dark:text-[#f0404a]",
   ...FAMILY_COLORS,
 } as const;
-type Colors = Record<keyof typeof COLOR_CLASSES, string>;
+export type Colors = Record<keyof typeof COLOR_CLASSES, string>;
 const keyOf = ({ kind, path }: GraphNode) => `${kind}:${path}`;
 function baseSize({ kind, level, degree }: GraphNode) {
   if (level === 0) return 12;
@@ -210,6 +213,19 @@ function placeLabels(
   return labels;
 }
 
+/** Rend le nombre de pixels par point. */
+function clearCanvas(context: CanvasRenderingContext2D, { width, height }: Size) {
+  const { canvas } = context;
+  const ratio = window.devicePixelRatio || 1;
+  const [pixelsX, pixelsY] = [Math.round(width * ratio), Math.round(height * ratio)];
+  if (canvas.width !== pixelsX) canvas.width = pixelsX;
+  if (canvas.height !== pixelsY) canvas.height = pixelsY;
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  context.globalAlpha = 1;
+  context.clearRect(0, 0, width, height);
+  return ratio;
+}
+
 /** `nodes` : ceux du dessin ou, pendant un mouvement, leurs copies en route. */
 function draw(
   context: CanvasRenderingContext2D,
@@ -224,13 +240,7 @@ function draw(
   const { width, height } = size;
   const { centerX, centerY, scale } = screenOf(camera, size);
   const { canvas } = context;
-  const ratio = window.devicePixelRatio || 1;
-  const [pixelsX, pixelsY] = [Math.round(width * ratio), Math.round(height * ratio)];
-  if (canvas.width !== pixelsX) canvas.width = pixelsX;
-  if (canvas.height !== pixelsY) canvas.height = pixelsY;
-  context.setTransform(ratio, 0, 0, ratio, 0, 0);
-  context.globalAlpha = 1;
-  context.clearRect(0, 0, width, height);
+  clearCanvas(context, size);
   const circle = (x: number, y: number, radius: number) => {
     context.beginPath();
     context.arc(x, y, radius, 0, 2 * Math.PI);
@@ -417,6 +427,43 @@ function draw(
   }
 }
 
+/** Le même travail, confié à un style. */
+function drawLook(
+  context: CanvasRenderingContext2D,
+  colors: Colors,
+  look: GraphLook,
+  nodes: ReadonlyArray<GraphNode>,
+  part: number,
+  { focus, has }: Highlight,
+  target: number,
+  camera: GraphCamera,
+  size: Size,
+) {
+  const ratio = clearCanvas(context, size);
+  const { centerX, centerY, scale } = screenOf(camera, size);
+  context.setTransform(ratio * scale, 0, 0, ratio * scale, ratio * centerX, ratio * centerY);
+  context.lineJoin = "round";
+  look.paint({
+    context,
+    colors,
+    fontFamily: getComputedStyle(context.canvas).fontFamily,
+    scale,
+    nodes,
+    part,
+    focus,
+    isOn: (index) => focus === -1 || has(index, TRAIL | WITHIN | NEAR),
+    isTrail: (index) => has(index, TRAIL),
+  });
+  const aimed = nodes[target];
+  if (!aimed) return;
+  context.beginPath();
+  context.arc(aimed.x, aimed.y, look.sizeOf(aimed) + 3 / scale, 0, 2 * Math.PI);
+  context.globalAlpha = 1;
+  context.strokeStyle = colors.foreground;
+  context.lineWidth = 1.5 / scale;
+  context.stroke();
+}
+
 /** Les derniers nœuds reçus, ce qui est à l'écran et, tant qu'ils bougent, le mouvement qui y mène. */
 interface Shown {
   readonly nodes: ReadonlyArray<GraphNode>;
@@ -441,6 +488,7 @@ function present(
     readonly shown: { current: Shown | null };
     readonly drawn: { current: GraphCamera };
   },
+  look: GraphLook | undefined,
 ) {
   const { nodes, view } = picture;
   const { folder, isFixed, shown, drawn } = state;
@@ -450,7 +498,7 @@ function present(
     const scene = sceneOf(nodes, folder);
     const isMoving =
       last !== null &&
-      view.mode === "folders" &&
+      (view.mode === "folders" || look !== undefined) &&
       !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const move = isMoving ? moveScene(last.scene, scene) : null;
     shown.current = move
@@ -458,7 +506,7 @@ function present(
       : { nodes, scene };
   }
   const lit = highlight(picture);
-  const labels = placeLabels(context, picture, lit, camera, size);
+  const labels = look ? [] : placeLabels(context, picture, lit, camera, size);
   let frame = 0;
   const paint = (time: number) => {
     const { scene, move } = shown.current!;
@@ -470,7 +518,9 @@ function present(
       frame = requestAnimationFrame(paint);
     } else shown.current = { nodes, scene: move ? sceneOf(nodes, folder) : scene };
     const placed = part < 1 ? scene.nodes : nodes;
-    draw(context, colors, placed, picture, lit, labels, drawn.current, size);
+    if (look)
+      drawLook(context, colors, look, placed, eased, lit, picture.target, drawn.current, size);
+    else draw(context, colors, placed, picture, lit, labels, drawn.current, size);
   };
   paint(now);
   return () => cancelAnimationFrame(frame);
@@ -480,6 +530,8 @@ export function GraphCanvas(props: {
   readonly pane: GraphPane;
   readonly nodes: ReadonlyArray<GraphNode>;
   readonly edges: ReadonlyArray<GraphEdge>;
+  /** Le style qui a placé ces nœuds, et qui les dessine. */
+  readonly look?: GraphLook;
   readonly selected: string | null;
   /** Clic sur un fichier, un dossier ou une page Notion ; null : dans le vide. */
   readonly onSelect: (node: GraphNode | null) => void;
@@ -488,7 +540,7 @@ export function GraphCanvas(props: {
   readonly onCenter: (path: string) => void;
   readonly onAddToChat: (node: GraphNode) => void;
 }) {
-  const { pane, nodes, edges, selected } = props;
+  const { pane, nodes, edges, selected, look } = props;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const colorsRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; camera: GraphCamera; moved: boolean } | null>(null);
@@ -507,7 +559,7 @@ export function GraphCanvas(props: {
   // Le canvas ne suit pas les couleurs du thème : il se redessine quand il change.
   useTheme();
   const saved = useGraphCamera(pane);
-  const camera = saved ?? fitCamera(nodes, size);
+  const camera = saved ?? (look ? fitReach(look.reach, size) : fitCamera(nodes, size));
   /** Le cadrage à l'écran : pendant un mouvement, pas encore `camera`. */
   const drawn = useRef(camera);
   const shown = useRef<Shown | null>(null);
@@ -533,12 +585,8 @@ export function GraphCanvas(props: {
     if (!context) return;
     const target = nodes.findIndex((node) => isAt(node, selected));
     const picture = { nodes, edges, view, hovered: focusIndex, target };
-    return present(context, colors, picture, camera, size, {
-      folder: pane.folder,
-      isFixed: saved !== null,
-      shown,
-      drawn,
-    });
+    const state = { folder: pane.folder, isFixed: saved !== null, shown, drawn };
+    return present(context, colors, picture, camera, size, state, look);
   });
 
   const onResize = useRef<(next: typeof size) => void>(setSize);
@@ -591,10 +639,10 @@ export function GraphCanvas(props: {
     let found: GraphNode | null = null;
     let closest = HIT_SLOP;
     for (const node of nodes) {
-      if (isPassage(node, view.showFolders)) continue;
+      if (!look && isPassage(node, view.showFolders)) continue;
       const distance =
         Math.hypot((node.x - camera.x) * camera.scale - x, (node.y - camera.y) * camera.scale - y) -
-        nodeSize(node, camera.scale);
+        (look ? look.sizeOf(node) * camera.scale : nodeSize(node, camera.scale));
       if (distance < closest) {
         closest = distance;
         found = node;

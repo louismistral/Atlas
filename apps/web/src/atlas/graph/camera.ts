@@ -22,9 +22,12 @@ const EDGE = 90;
 const ISLAND = 52;
 
 /** Cadre tout le graphe, avec la place des noms de part et d'autre du dernier cercle. */
-export function fitCamera(nodes: ReadonlyArray<GraphNode>, { width, height }: Size): GraphCamera {
+export function fitCamera(nodes: ReadonlyArray<GraphNode>, size: Size): GraphCamera {
   const reach = nodes.reduce((max, node) => Math.max(max, node.radius), 1);
-  const names = Math.min(110, width * 0.2);
+  return fitReach(reach, size, Math.min(110, size.width * 0.2));
+}
+/** `reach` : du centre au bord. `names` : la place des noms de part et d'autre, quand il ne la compte pas. */
+export function fitReach(reach: number, { width, height }: Size, names = 20): GraphCamera {
   const free = Math.min(width / 2 - names, (height - ISLAND) / 2 - 20);
   const scale = Math.min(1.5, Math.max(SMALLEST, free / reach));
   return { x: 0, y: ISLAND / 2 / scale, scale };

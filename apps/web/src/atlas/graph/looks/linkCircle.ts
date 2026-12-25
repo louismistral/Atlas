@@ -1,0 +1,158 @@
+// [Atlas] A35 : Link circle. Les notes en anneau, rangées par dossier ; leurs liens au centre ; une barre d'autant
+// plus longue que la note a de liens.
+import { isElsewhere } from "../graph";
+import { linkGraph, linkSide } from "../links";
+import { at, line, type LookFrame, type PlaceLook, radialText, short, sum, TAU } from "./look";
+
+const NAMED = 11.5;
+const UNNAMED = 3.8;
+const GAP = 9;
+const BAR = 46;
+/** En dessous, un groupe de notes sans lien se passe de légende. */
+const LONE = 8;
+
+export const placeLinkCircle: PlaceLook = (data, view) => {
+  const { nodes: loose, edges, main } = linkGraph(data, view);
+  const groupOf = ({ kind, path }: (typeof loose)[number]) =>
+    kind === "notion"
+      ? "Notion"
+      : isElsewhere(path)
+        ? "Other folders"
+        : path.includes("/")
+          ? path.slice(0, path.indexOf("/"))
+          : data.tree[0];
+  const members = new Map<string, number[]>();
+  loose.forEach((node, index) => {
+    const name = groupOf(node);
+    const known = members.get(name);
+    if (known) known.push(index);
+    else members.set(name, [index]);
+  });
+  const degreeOf = (index: number) => loose[index]!.degree ?? 0;
+  const widthOf = (index: number) => (degreeOf(index) > 0 ? NAMED : UNNAMED);
+  const around = sum(loose.map((_, index) => widthOf(index))) + members.size * GAP;
+  const ring = Math.max(190, around / TAU);
+  const turn = TAU / Math.max(1, around);
+  const angles: number[] = [];
+  const groups: Array<{ name: string; from: number; to: number; lone: number; loneAt: number }> =
+    [];
+  let angle = -Math.PI / 2;
+  for (const [name, indexes] of [...members].toSorted(([a], [b]) => a.localeCompare(b))) {
+    const from = angle;
+    const lone: number[] = [];
+    for (const index of indexes.toSorted((a, b) => degreeOf(b) - degreeOf(a))) {
+      const width = widthOf(index) * turn;
+      angles[index] = angle + width / 2;
+      if (degreeOf(index) === 0) lone.push(angles[index]);
+      angle += width;
+    }
+    const loneAt = ((lone[0] ?? 0) + (lone.at(-1) ?? 0)) / 2;
+    groups.push({ name, from, to: angle, lone: lone.length, loneAt });
+    angle += GAP * turn;
+  }
+  const most = Math.max(1, ...loose.map((_, index) => degreeOf(index)));
+  const barOf = (index: number) => 2 + Math.sqrt(degreeOf(index) / most) * BAR;
+  const nodes = loose.map((node, index) => {
+    const [x, y] = at(ring, angles[index]!);
+    return { ...node, x, y, angle: angles[index]!, radius: ring };
+  });
+
+  const paintText = ({ context, colors, fontFamily }: LookFrame, focus: number) => {
+    const node = nodes[focus];
+    if (!node) return;
+    const sides = edges.flatMap((edge) => linkSide(edge, focus) ?? []);
+    const links = sides.filter(({ link }) => link).length;
+    const backlinks = sides.filter(({ backlink }) => backlink).length;
+    context.globalAlpha = 1;
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.strokeStyle = colors.background;
+    context.lineWidth = 6;
+    const write = (text: string, top: number, font: string, color: string) => {
+      context.font = `${font} ${fontFamily}`;
+      context.strokeText(text, 0, top);
+      context.fillStyle = color;
+      context.fillText(text, 0, top);
+    };
+    write(short(node.name, 30), -8, "600 14px", colors.foreground);
+    write(`${links} links · ${backlinks} backlinks`, 11, "400 11px", colors.muted);
+  };
+  return {
+    nodes,
+    edges,
+    sizeOf: () => 3,
+    reach: nodes.reduce(
+      (far, { name }, index) =>
+        degreeOf(index) > 0
+          ? Math.max(far, ring + barOf(index) + 6 + Math.min(27, name.length) * 5.4)
+          : far,
+      ring,
+    ),
+    paint: (frame) => {
+      const { context, colors, fontFamily, scale, part } = frame;
+      // Rien n'est mis en avant : le fichier principal montre ses liens.
+      const focus = frame.focus === -1 ? main : frame.focus;
+      const thin = 1 / Math.min(1, scale);
+      const near = new Set([focus]);
+      const strong = edges.filter((edge) => {
+        const side = linkSide(edge, focus);
+        if (side) near.add(side.other);
+        return side !== null;
+      });
+      const curve = (from: number, to: number) => {
+        const [a, b] = [frame.nodes[from]!, frame.nodes[to]!];
+        const inside = (ring - 9) / ring;
+        context.beginPath();
+        context.moveTo(a.x * inside, a.y * inside);
+        context.bezierCurveTo(
+          a.x * 0.38,
+          a.y * 0.38,
+          b.x * 0.38,
+          b.y * 0.38,
+          b.x * inside,
+          b.y * inside,
+        );
+        context.stroke();
+      };
+      context.strokeStyle = colors.muted;
+      context.lineWidth = 0.8 * thin;
+      context.globalAlpha = 0.3 * part;
+      for (const { from, to } of edges) curve(from, to);
+      context.strokeStyle = colors.link;
+      context.lineWidth = 1.4 * thin;
+      context.globalAlpha = 0.95 * part;
+      for (const { from, to } of strong) curve(from, to);
+
+      context.strokeStyle = colors.muted;
+      context.lineWidth = 1.5;
+      context.globalAlpha = 0.7 * part;
+      for (const { from, to } of groups) {
+        context.beginPath();
+        context.arc(0, 0, ring - 4, from, to);
+        context.stroke();
+      }
+      const isReadable = scale > 0.45;
+      frame.nodes.forEach((node, index) => {
+        const isNear = near.has(index) && !node.leaving;
+        const isLinked = (node.degree ?? 0) > 0;
+        const end = node.radius + (node.leaving ? 2 : barOf(index));
+        const alpha = node.alpha ?? 1;
+        context.globalAlpha = (isNear ? 1 : isLinked ? 0.75 : 0.4) * alpha;
+        context.strokeStyle = index === focus ? colors.link : colors.foreground;
+        context.lineWidth = isLinked ? 3.2 : 1.8;
+        line(context, at(node.radius, node.angle), at(end, node.angle));
+        if (!isReadable || node.leaving || !(isLinked || index === focus)) return;
+        context.fillStyle = isNear ? colors.foreground : colors.muted;
+        context.font = `${isNear ? 600 : 400} 10px ${fontFamily}`;
+        radialText(context, short(node.name, 27), end + 6, node.angle);
+      });
+      context.fillStyle = colors.muted;
+      context.font = `400 10px ${fontFamily}`;
+      context.globalAlpha = 0.9 * part;
+      if (isReadable)
+        for (const { name, lone, loneAt } of groups)
+          if (lone >= LONE) radialText(context, `${name} · ${lone} not linked`, ring + 14, loneAt);
+      paintText(frame, focus);
+    },
+  };
+};

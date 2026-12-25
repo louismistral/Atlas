@@ -33,6 +33,11 @@ import {
 import { folderEdges, followLinks, linkGraph, linkSide, missingFile, readScan } from "./links";
 import { type GraphScene, moveScene, sceneOf } from "./motion";
 import { noteLinkTarget, splitNoteLinks } from "./noteLinks";
+import { placeConstellation } from "./looks/constellation";
+import { placeCrown } from "./looks/crown";
+import { placeLinkCircle } from "./looks/linkCircle";
+import { branchesOf } from "./looks/look";
+import { placeOrbits } from "./looks/orbits";
 import { createSimulation } from "./simulation";
 import { type Trail, visit } from "./trail";
 
@@ -637,6 +642,27 @@ it("les réglages, les bulles et le cadrage sont au graphe, pas au dossier", () 
   expect(expandedInside("C:\\x", state("a").expanded)).toEqual(["sub"]);
   expect(expandedInside("C:\\x\\sub", state("a").expanded)).toEqual([""]);
   expect(expandedInside("C:\\y", state("a").expanded)).toEqual([]);
+});
+
+it("chaque style place tous les fichiers montrés, un parent avant ses enfants", () => {
+  const all = view({ families: ["notes", "code", "design", "assets", "other"] });
+  const data = readScan({ ...EMPTY_SCAN, tree: SCANNED }, "C:/Projet");
+  for (const place of [placeCrown, placeConstellation, placeOrbits]) {
+    const { nodes, sizeOf } = place(data, all);
+    const paths = nodes.filter(({ kind }) => kind === "file").map(({ path }) => path);
+    expect(paths.toSorted()).toEqual([...data.files.keys()].toSorted());
+    nodes.forEach(({ parent }, index) => {
+      if (index > 0) expect(nodes.indexOf(parent!)).toBeLessThan(index);
+    });
+    expect(nodes.every((node) => Number.isFinite(node.x + node.y + sizeOf(node)))).toBe(true);
+    // Rien à montrer : le centre reste.
+    expect(place(data, view({ families: [] })).nodes).toHaveLength(1);
+  }
+  expect(placeLinkCircle(data, all).nodes.map(({ path }) => path)).toContain("CLAUDE.md");
+  // Un dossier trop petit ou trop profond donne ses fichiers à son parent.
+  const small = branchesOf(data.tree, all, 1, 1);
+  expect(small.folders.map(({ name, files }) => [name, files.length])).toEqual([["docs", 3]]);
+  expect(small.files.map(({ path }) => path)).toContain("photos/a.png");
 });
 
 it("le graphe est branché", () => {

@@ -10,6 +10,7 @@ import {
   type GraphPlace,
   type SortedFolder,
 } from "./families";
+import type { GraphLookId } from "./looks/looks";
 import type { GraphForces } from "./simulation";
 
 /** Les trois lignes de filtres. */
@@ -33,6 +34,8 @@ export interface GraphFilters extends FileFilters {
   readonly bundle: number;
   /** Ce qui place les points : les dossiers, ou les liens entre les fichiers. */
   readonly mode: "folders" | "links";
+  /** Un autre style d'affichage, à la place de l'arbre ou des liens. */
+  readonly look?: GraphLookId | null;
   /** Sans eux, un dossier ouvert n'est plus qu'un passage du trait. */
   readonly showFolders: boolean;
   /** Dessine aussi les liens par-dessus les dossiers. */
@@ -361,7 +364,8 @@ interface ExtensionCount {
   readonly family: GraphFamily;
   readonly count: number;
 }
-const familyRank = (family: GraphFamily) => GRAPH_FAMILIES.findIndex(({ id }) => id === family);
+export const familyRank = (family: GraphFamily) =>
+  GRAPH_FAMILIES.findIndex(({ id }) => id === family);
 /** Combien de fichiers derrière chaque filtre ; les extensions dans l'ordre des familles. */
 export function filterCounts(files: Iterable<GraphFile>, view: FileFilters) {
   const places = new Map<GraphPlace, number>();

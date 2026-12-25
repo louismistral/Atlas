@@ -8,6 +8,7 @@ import {
   Link2Icon,
   ListFilterIcon,
   MaximizeIcon,
+  PaletteIcon,
   SlidersHorizontalIcon,
   TriangleAlertIcon,
 } from "lucide-react";
@@ -22,6 +23,8 @@ import {
   MenuGroupLabel,
   MenuItemDetail,
   MenuPopup,
+  MenuRadioGroup,
+  MenuRadioItem,
   MenuSeparator,
   MenuSub,
   MenuSubPopup,
@@ -62,6 +65,7 @@ import {
   useGraphView,
 } from "./graphStore";
 import type { GraphData } from "./links";
+import { GRAPH_LOOKS } from "./looks/looks";
 import type { GraphForces } from "./simulation";
 
 const PLACE_ICONS: Record<GraphPlace, typeof FolderClockIcon> = {
@@ -131,8 +135,8 @@ export function GraphIsland({
   readonly failed: boolean;
 }) {
   const view = useGraphView(pane);
-  const [opened, setOpened] = useState<"filter" | "display" | null>(null);
-  const menu = (id: "filter" | "display"): OneMenu => ({
+  const [opened, setOpened] = useState<"look" | "filter" | "display" | null>(null);
+  const menu = (id: "look" | "filter" | "display"): OneMenu => ({
     open: opened === id,
     onOpenChange: (open) => setOpened((last) => (open ? id : last === id ? null : last)),
   });
@@ -153,10 +157,12 @@ export function GraphIsland({
     >
       <ToggleGroup
         aria-label="What places the files"
-        value={[view.mode]}
+        value={view.look ? [] : [view.mode]}
         onValueChange={([value]) => {
           const mode = MODES.find((entry) => entry.value === value)?.value;
-          if (mode) setGraphFilters(pane, { mode });
+          if (!mode) return;
+          if (view.look) setGraphCamera(pane, null);
+          setGraphFilters(pane, { mode, look: null });
         }}
       >
         {MODES.map(({ value, label, Icon }) => (
@@ -169,9 +175,10 @@ export function GraphIsland({
           </SharedTooltipTrigger>
         ))}
       </ToggleGroup>
+      <LookMenu pane={pane} menu={menu("look")} />
       <span className="mx-0.5 h-4 w-px bg-border" />
       <FilterMenu pane={pane} scan={scan} menu={menu("filter")} />
-      <DisplayPopover pane={pane} scan={scan} menu={menu("display")} />
+      {view.look ? null : <DisplayPopover pane={pane} scan={scan} menu={menu("display")} />}
       <FileSurfaceAction label="Show the whole graph" onPress={() => setGraphCamera(pane, null)}>
         <MaximizeIcon className="size-3.5" />
       </FileSurfaceAction>
@@ -191,6 +198,51 @@ export function GraphIsland({
         </SharedTooltipTrigger>
       ) : null}
     </div>
+  );
+}
+
+/** D'autres façons d'afficher les mêmes fichiers ; By folder et By link en sortent. */
+function LookMenu({ pane, menu }: Omit<MenuProps, "scan">) {
+  const { look } = useGraphView(pane);
+  const label = GRAPH_LOOKS.find(({ id }) => id === look)?.label;
+  return (
+    <Menu {...menu}>
+      <SharedTooltipTrigger
+        render={
+          <MenuTrigger
+            render={
+              <Button
+                variant={label ? "secondary" : "ghost-muted"}
+                size={label ? "sm" : "icon-sm"}
+                aria-label={label ? `Style: ${label}` : "Style"}
+              />
+            }
+          />
+        }
+        label="Style"
+      >
+        <PaletteIcon className="size-3.5" />
+        {label}
+      </SharedTooltipTrigger>
+      <MenuPopup side="top" sideOffset={8}>
+        <MenuRadioGroup value={look ?? null}>
+          {GRAPH_LOOKS.map(({ id, mode, label: name }) => (
+            <MenuRadioItem
+              key={id}
+              value={id}
+              closeOnClick
+              onClick={() => {
+                // Chaque style a sa propre étendue : le cadrage repart de zéro.
+                setGraphCamera(pane, null);
+                setGraphFilters(pane, { look: id, mode });
+              }}
+            >
+              {name}
+            </MenuRadioItem>
+          ))}
+        </MenuRadioGroup>
+      </MenuPopup>
+    </Menu>
   );
 }
 

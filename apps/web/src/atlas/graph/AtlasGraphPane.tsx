@@ -13,7 +13,9 @@ import { useNavigate } from "@tanstack/react-router";
 import { ArrowLeftIcon, ArrowRightIcon, WaypointsIcon } from "lucide-react";
 import {
   type CSSProperties,
+  lazy,
   type ReactNode,
+  Suspense,
   use,
   useEffect,
   useEffectEvent,
@@ -90,6 +92,8 @@ import {
   visitInGraphPanel,
 } from "./graphStore";
 import { LinksCanvas } from "./LinksCanvas";
+
+const LookCanvas = lazy(() => import("./looks/LookCanvas"));
 
 const NO_ENVIRONMENT = EnvironmentId.make("none");
 const nothing = () => undefined;
@@ -374,7 +378,11 @@ function GraphOfFolder(props: {
 
   return (
     <div className="@container relative flex min-h-0 min-w-0 flex-1">
-      {view.mode === "links" ? (
+      {view.look ? (
+        <Suspense>
+          <LookCanvas id={view.look} data={scan} {...canvas} />
+        </Suspense>
+      ) : view.mode === "links" ? (
         <LinksCanvas key={root} data={scan} {...canvas} />
       ) : (
         <FoldersCanvas data={scan} {...canvas} />
