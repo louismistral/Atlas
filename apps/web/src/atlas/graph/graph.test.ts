@@ -30,6 +30,7 @@ import {
 import { folderEdges, followLinks, linkGraph, linkSide, missingFile, readScan } from "./links";
 import { noteLinkTarget, splitNoteLinks } from "./noteLinks";
 import { createSimulation } from "./simulation";
+import { type Trail, visit } from "./trail";
 
 const names = (count: number, extension: string) =>
   Array.from({ length: count }, (_, index) => `${index}${extension}`);
@@ -364,11 +365,47 @@ it("mode Links : tous les markdown, orphelins compris, et seulement les autres f
   expect(drawn({}, "b/pas cité.py").names).toContain("pas cité.py");
   expect(missing("b/script.py")).toBe("b/script.py");
   expect(drawn({}, "b/script.py").edges).toContain("CLAUDE.md > script.py");
+  // Du code seul : les notes qui le citent sont cachées, il reste.
+  expect(drawn({ families: ["code"], notion: false }).names).toEqual(["script.py"]);
   const { edges, main } = linkGraph(LINKED, view());
   expect(edges.flatMap((edge) => linkSide(edge, main) ?? [])).toMatchObject([
     { link: true, backlink: true },
     { link: true, backlink: false },
   ]);
+});
+
+it("montre une mémoire et ses notes quand le fichier qui la cite est caché", () => {
+  const memory = "C:/.claude/projects/p/memory";
+  const data = readScan(
+    {
+      ...EMPTY_SCAN,
+      tree: ["Projet", [], ["CLAUDE.md"]],
+      links: {
+        links: [
+          ["CLAUDE.md", `${memory}/MEMORY.md`],
+          [`${memory}/MEMORY.md`, `${memory}/a.md`],
+        ],
+        notion: {},
+        broken: 0,
+      },
+    },
+    "C:/Projet",
+  );
+  const alone = soloFilter(view(), { row: "divisions", id: "memory" }, []);
+  const { nodes, edges, main } = linkGraph(data, view(alone));
+  expect(nodes.map(({ name }) => name).toSorted()).toEqual(["MEMORY.md", "a.md"]);
+  expect(edges.map(({ from, to }) => [nodes[from]?.name, nodes[to]?.name])).toEqual([
+    ["MEMORY.md", "a.md"],
+  ]);
+  expect(nodes[main]?.name).toBe("MEMORY.md");
+});
+
+it("revient en arrière et avance comme un navigateur", () => {
+  const seen = ["a", "b", "b", "c"].reduce<Trail | undefined>(visit, undefined)!;
+  expect(seen).toEqual({ paths: ["a", "b", "c"], at: 2 });
+  const back = { ...seen, at: 0 };
+  expect(visit(back, "a")).toBe(back);
+  expect(visit(back, "d")).toEqual({ paths: ["a", "d"], at: 1 });
 });
 
 it("mode Folders : un lien vers un fichier d'un dossier fermé mène à ce dossier, une seule fois", () => {

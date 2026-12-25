@@ -29,6 +29,7 @@ import {
   pathInside,
 } from "./graph";
 import { type GraphData, readScan } from "./links";
+import { type Trail, visit } from "./trail";
 
 interface GraphPaneView extends GraphFilters {
   /** Dossiers dont la bulle « +N » est dépliée, en chemins complets. */
@@ -58,6 +59,8 @@ interface GraphStore {
   readonly views: Readonly<Record<string, GraphPaneView>>;
   /** Par graphe ; sans cadrage, le graphe entier est montré, et le reste quand le panneau change de taille. */
   readonly cameras: Readonly<Record<string, GraphCamera | null>>;
+  /** Par panneau latéral : ce qu'on y a regardé. */
+  readonly trails: Readonly<Record<string, Trail>>;
 }
 
 export const useGraphStore = create<GraphStore>()(
@@ -70,6 +73,7 @@ export const useGraphStore = create<GraphStore>()(
       folders: {},
       views: {},
       cameras: {},
+      trails: {},
     }),
     {
       name: "atlas:graph",
@@ -162,6 +166,24 @@ export function openInGraphPanel(
   const shown = pathInside(top, path) ?? path;
   useRightPanelStore.getState().openFile(panelRef, shown || ".", line, "preview");
   updateGraphView(pane, { cleared: null });
+}
+
+export const useGraphTrail = ({ threadId }: ScopedThreadRef) =>
+  useGraphStore((state) => state.trails[threadId]);
+export const visitInGraphPanel = ({ threadId }: ScopedThreadRef, path: string) =>
+  useGraphStore.setState(({ trails }) => ({
+    trails: { ...trails, [threadId]: visit(trails[threadId], path) },
+  }));
+/** Revient au fichier d'avant (-1), ou avance (1). */
+export function moveInGraphTrail(panelRef: ScopedThreadRef, pane: GraphPane, step: -1 | 1) {
+  const { threadId } = panelRef;
+  const trail = useGraphStore.getState().trails[threadId];
+  const path = trail?.paths[trail.at + step];
+  if (!trail || path === undefined) return;
+  useGraphStore.setState(({ trails }) => ({
+    trails: { ...trails, [threadId]: { ...trail, at: trail.at + step } },
+  }));
+  openInGraphPanel(panelRef, pane, path);
 }
 export const folderName = (folder: string) => folder.split(/[\\/]/).findLast(Boolean) ?? "";
 

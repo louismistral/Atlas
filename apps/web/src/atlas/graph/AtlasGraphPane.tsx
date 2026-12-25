@@ -10,6 +10,8 @@ import { deriveWorkspaceMutationId } from "@t3tools/client-runtime/state/threads
 import { EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
 import {
+  ArrowLeftIcon,
+  ArrowRightIcon,
   FolderClockIcon,
   FolderGit2Icon,
   MaximizeIcon,
@@ -101,6 +103,7 @@ import {
   graphPanelRef,
   type GraphPane,
   loadGraph,
+  moveInGraphTrail,
   openGraphFile,
   openInGraphPanel,
   setGraphCamera,
@@ -108,8 +111,10 @@ import {
   updateGraphView,
   useGraphRead,
   useGraphStore,
+  useGraphTrail,
   useGraphView,
   useLastSessionFolder,
+  visitInGraphPanel,
 } from "./graphStore";
 import { folderEdges } from "./links";
 import { LinksCanvas, NothingHere } from "./LinksCanvas";
@@ -313,6 +318,7 @@ export default function AtlasGraphPane(
       {shown === null ? null : (
         <GraphFiles
           key={top}
+          pane={pane}
           root={top}
           panelRef={panelRef}
           surfaces={panel.surfaces}
@@ -742,6 +748,7 @@ const shortcutContext = () => ({
 
 /** Les fichiers ouverts depuis le graphe, dans le même panneau latéral que celui d'une session. */
 function GraphFiles(props: {
+  readonly pane: GraphPane;
   readonly root: string;
   readonly panelRef: ScopedThreadRef;
   readonly surfaces: ReadonlyArray<RightPanelSurface>;
@@ -750,13 +757,23 @@ function GraphFiles(props: {
   readonly mutationId: string | null;
   readonly composerTarget: DraftId;
 }) {
-  const { root, panelRef, surfaces, shown } = props;
+  const { pane, root, panelRef, surfaces, shown } = props;
   const { environmentId } = panelRef;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const availableEditors =
     useAtomValue(serverEnvironment.configValueAtom(environmentId))?.availableEditors ?? [];
   const [pending, setPending] = useState(NONE);
   const store = useRightPanelStore.getState;
+  const trail = useGraphTrail(panelRef);
+  const path = shown.kind === "file" ? shown.relativePath : shown.kind === "files" ? "" : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retient ce que montre le panneau de T3, quel que soit le clic qui l'a ouvert
+  useEffect(() => {
+    if (path !== null) visitInGraphPanel(panelRef, fullPath(root, path));
+  }, [panelRef, root, path]);
+  const steps = [
+    { step: -1, label: "Back", Icon: ArrowLeftIcon },
+    { step: 1, label: "Forward", Icon: ArrowRightIcon },
+  ] as const;
   return (
     <RightPanelTabs
       mode="inline"
@@ -764,7 +781,24 @@ function GraphFiles(props: {
       keybindings={keybindings}
       getShortcutContext={shortcutContext}
       widthStorageKey="atlas:graph-files-width"
-      layoutControls={props.panelToggle}
+      layoutControls={
+        <>
+          <span className="flex shrink-0 items-center [-webkit-app-region:no-drag]">
+            {steps.map(({ step, label, Icon }) => (
+              <FileSurfaceAction
+                key={step}
+                label={label}
+                disabled={trail?.paths[trail.at + step] === undefined}
+                focusableWhenDisabled
+                onPress={() => moveInGraphTrail(panelRef, pane, step)}
+              >
+                <Icon className="size-3.5" />
+              </FileSurfaceAction>
+            ))}
+          </span>
+          {props.panelToggle}
+        </>
+      }
       surfaces={surfaces}
       environmentId={environmentId}
       activeSurfaceId={shown.id}

@@ -22,7 +22,9 @@ const EDGES_AT_ONCE = 200;
 const DOUBLE_CLICK_MS = 250;
 /** Le zoom rejoint ce que demande la molette : les deux tiers du chemin en ce temps. */
 const ZOOM_MS = 70;
-const DIM = 0.2;
+/** Ce qui n'est pas lié au nœud mis en avant : quand on le survole, et plus doucement tant qu'il est sélectionné. */
+const HOVERED = { node: 0.2, branch: 0.1, link: 0.12 };
+const SELECTED = { node: 0.5, branch: 0.2, link: 0.25 };
 
 /** Couleurs lues sur des éléments cachés : le canvas ne comprend pas les variables du thème. */
 const COLOR_CLASSES = {
@@ -71,7 +73,7 @@ function draw(
   { mode, direction }: Pick<GraphFilters, "mode" | "direction">,
   camera: GraphCamera,
   size: { width: number; height: number },
-  focus: GraphNode | null,
+  hovered: GraphNode | null,
   selected: string | null,
 ) {
   const context = canvas.getContext("2d");
@@ -98,6 +100,9 @@ function draw(
     context.stroke();
   }
 
+  const target = nodes.find((node) => isAt(node, selected));
+  const focus = hovered ?? target ?? null;
+  const dim = hovered ? HOVERED : SELECTED;
   const trail = new Set<GraphNode>();
   for (let node = focus; node; node = node.parent) trail.add(node);
   const watched = focus === null ? -1 : nodes.indexOf(focus);
@@ -114,11 +119,11 @@ function draw(
   // Un dossier survolé garde tout ce qu'il contient. Un parent vient toujours avant ses enfants.
   const within = new Set<GraphNode | null>(focus && [focus]);
   for (const node of nodes) if (node.parent && within.has(node.parent)) within.add(node);
-  /** Survoler un point efface ceux qui ne lui sont pas liés ; suivre un sens, ceux qu'on n'atteint pas. */
+  /** Un nœud mis en avant efface ceux qui ne lui sont pas liés ; suivre un sens, ceux qu'on n'atteint pas. */
   const isDim = (node: GraphNode) =>
     focus
       ? !trail.has(node) && !near.has(node) && !within.has(node)
-      : byLinks && direction !== "both" && node.level > 0 && !reached.has(node);
+      : byLinks && direction !== "both" && edges.length > 0 && node.level > 0 && !reached.has(node);
 
   for (const node of nodes) {
     const { parent } = node;
@@ -130,7 +135,7 @@ function draw(
       centerY + Math.sin(angle) * middle,
     ];
     context.strokeStyle = lit ? colors.foreground : colors.muted;
-    context.globalAlpha = lit ? 1 : focus && !within.has(node) ? 0.1 : 0.32;
+    context.globalAlpha = lit ? 1 : focus && !within.has(node) ? dim.branch : 0.32;
     context.lineWidth = lit ? 1.6 : 1;
     context.beginPath();
     context.moveTo(centerX + parent.x * scale, centerY + parent.y * scale);
@@ -180,15 +185,14 @@ function draw(
   context.strokeStyle = colors.link;
   context.fillStyle = colors.link;
   context.lineWidth = 1;
-  context.globalAlpha = focus ? 0.12 : 0.45;
+  context.globalAlpha = focus ? dim.link : 0.45;
   // Par paquets : un seul tracé de milliers de traits coûte bien plus cher.
   for (let start = 0; start < faint.length; start += EDGES_AT_ONCE)
-    drawEdges(faint.slice(start, start + EDGES_AT_ONCE), scale > 0.55 && !focus);
+    drawEdges(faint.slice(start, start + EDGES_AT_ONCE), scale > 0.55 && !hovered);
   context.lineWidth = 1.5;
   context.globalAlpha = 0.95;
   drawEdges(strong, true);
 
-  const target = nodes.find((node) => isAt(node, selected));
   if (target) {
     const x = centerX + target.x * scale;
     const y = centerY + target.y * scale;
@@ -211,7 +215,7 @@ function draw(
     if (x < -60 || y < -20 || x > width + 60 || y > height + 20) continue;
     const radius = nodeSize(node, scale);
     onScreen.push({ node, x, y, radius });
-    context.globalAlpha = isDim(node) ? DIM : 1;
+    context.globalAlpha = isDim(node) ? dim.node : 1;
     if (node === target) {
       circle(x, y, radius + 3);
       context.strokeStyle = colors.foreground;
@@ -318,7 +322,7 @@ function draw(
     )
       continue;
     taken.push(box);
-    context.globalAlpha = isDim(node) ? DIM : 1;
+    context.globalAlpha = isDim(node) ? dim.node : 1;
     context.strokeText(label, left, top);
     context.fillStyle =
       node.kind === "file" && node.level > 0 && !lit && !near.has(node)

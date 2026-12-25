@@ -72,8 +72,9 @@ const passesIn = (data: GraphData, view: LinkFilters) => (path: string) => {
   const file = data.linked.get(path);
   return file !== undefined && isShown(file, view);
 };
-/** Un markdown du dossier reste, même sans lien ; le reste n'est là que parce qu'on le cite. */
-const staysAlone = (path: string) => graphIsMarkdown(path) && !isElsewhere(path);
+/** Un markdown du dossier reste, même sans lien ; le reste n'est là que par ses liens, sauf si aucune note n'est montrée. */
+const staysAlone = (path: string, view: LinkFilters) =>
+  !view.families.includes("notes") || (graphIsMarkdown(path) && !isElsewhere(path));
 
 /** Le fichier regardé, quand les filtres ou l'absence de lien le laisseraient hors du graphe ; sinon null. */
 export function missingFile(data: GraphData, view: LinkFilters, selected: string | null) {
@@ -81,8 +82,10 @@ export function missingFile(data: GraphData, view: LinkFilters, selected: string
   const passes = passesIn(data, view);
   const isThere =
     passes(selected) &&
-    (staysAlone(selected) ||
-      data.links.links.some(([from, to]) => to === selected && passes(from)));
+    (staysAlone(selected, view) ||
+      data.links.links.some(
+        ([from, to]) => (to === selected && passes(from)) || (from === selected && passes(to)),
+      ));
   return isThere ? null : selected;
 }
 
@@ -95,13 +98,13 @@ export function linkGraph(data: GraphData, view: LinkFilters, extra: string | nu
   const isKept = passesIn(data, view);
   const passes = (path: string) => path === extra || isKept(path);
   const shown = links.filter(([from, to]) => passes(from) && passes(to));
-  const cited = new Set(shown.map(([, to]) => to));
+  const joined = new Set(shown.flat());
   const paths = [
     ...[...data.linked.keys()].filter(
-      (path) => path !== extra && passes(path) && (cited.has(path) || staysAlone(path)),
+      (path) => path !== extra && passes(path) && (joined.has(path) || staysAlone(path, view)),
     ),
     ...(extra === null ? [] : [extra]),
-    ...Object.keys(notion).filter((id) => cited.has(id)),
+    ...Object.keys(notion).filter((id) => joined.has(id)),
   ];
   const numbers = new Map(paths.map((path, index) => [path, index]));
   const pairs = shown.map(([from, to]) => [numbers.get(from)!, numbers.get(to)!] as const);
@@ -143,13 +146,15 @@ export function linkGraph(data: GraphData, view: LinkFilters, extra: string | nu
   return { nodes, edges, links: pairs, main };
 }
 
-/** Le premier markdown du dossier, le moins profond ; un `CLAUDE.md` d'abord. */
+/** Le premier markdown du dossier, le moins profond ; un `CLAUDE.md` d'abord. Sans eux, une mémoire et son index. */
 function mainFile(paths: ReadonlyArray<string>) {
   const rank = (path: string) =>
-    path.split("/").length * 2 + (nameOf(path).toLowerCase() === "claude.md" ? 0 : 1);
+    (isElsewhere(path) ? 1000 : 0) +
+    path.split("/").length * 2 +
+    (/^(?:claude|memory)\.md$/i.test(nameOf(path)) ? 0 : 1);
   let main = -1;
   paths.forEach((path, index) => {
-    if (!graphIsMarkdown(path) || isElsewhere(path)) return;
+    if (!graphIsMarkdown(path)) return;
     if (main === -1 || rank(path) < rank(paths[main]!)) main = index;
   });
   return main;
