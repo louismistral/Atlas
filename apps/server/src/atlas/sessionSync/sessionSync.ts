@@ -22,6 +22,7 @@ import * as ProjectService from "../../project/ProjectService.ts";
 import * as ServerConfig from "../../config.ts";
 import { CommandId, ProjectId } from "@t3tools/contracts";
 import { createDesktopRecord, knownCliSessionIds } from "./desktopRecords.ts";
+import { openClaudeSessionIds, refreshSessionFiles } from "./keepOpenSessions.ts";
 import {
   humanSessionFolders,
   isLiveHome,
@@ -151,6 +152,16 @@ export const layer = Layer.effectDiscard(
     yield* syncOnce.pipe(
       Effect.delay("30 seconds"),
       Effect.repeat(Schedule.spaced("3 minutes")),
+      Effect.forkScoped,
+    );
+
+    // [Atlas] A37 : sans attente au démarrage, pour passer avant le nettoyage que lance Claude.
+    yield* Effect.gen(function* () {
+      const nowMs = yield* Clock.currentTimeMillis;
+      refreshSessionFiles(NodePath.join(home, ".claude"), yield* openClaudeSessionIds, nowMs);
+    }).pipe(
+      Effect.catchCause((cause) => Effect.logWarning("atlas keep open sessions failed", { cause })),
+      Effect.repeat(Schedule.spaced("1 day")),
       Effect.forkScoped,
     );
   }),
