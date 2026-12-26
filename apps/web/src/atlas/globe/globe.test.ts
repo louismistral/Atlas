@@ -1,0 +1,146 @@
+// oxlint-disable effecttsgo/node-builtin-import -- lit la carte et les sources.
+// [Atlas] A36 : la carte, les cases, la caméra et les comptes du globe.
+import * as NodeFS from "node:fs";
+
+import { describe, expect, it } from "vite-plus/test";
+
+import { HOME, toGround, toScreen, turnBy, wayTo } from "./camera";
+import { cellOf, FACES, FINENESS, GRID } from "./cells";
+import {
+  clusterOrders,
+  highest,
+  placeOrders,
+  readDays,
+  readSeries,
+  remaining,
+  sumsAt,
+  toggleShop,
+} from "./orders";
+import { buildWorld, dot, onSphere, type WorldFile } from "./world";
+
+const source = (path: string) => NodeFS.readFileSync(new URL(path, import.meta.url), "utf8");
+const world = buildWorld(JSON.parse(source("./world.topojson")) as WorldFile);
+const order = (id: string, day: number, lon: number, lat: number, country = "FR") => ({
+  id,
+  shop: "a",
+  at: day * 86_400,
+  country,
+  place: { lat, lon },
+  value: 10,
+});
+const placed = (...orders: ReadonlyArray<ReturnType<typeof order>>) =>
+  placeOrders(world, orders, new Map());
+
+describe("A36 : la carte", () => {
+  const where = (lon: number, lat: number, country: string) => {
+    const [found] = placed(order("1", 1, lon, lat, country));
+    const region = world.regions[found!.region]!;
+    return [world.countries[region.country]![1], region.name];
+  };
+  it("pose une commande dans sa région, même un peu en mer", () => {
+    expect(where(-118.24, 34.05, "US")).toEqual(["United States of America", "California"]);
+    expect(where(2.35, 48.86, "FR")[0]).toBe("France");
+    // Au large de San Francisco.
+    expect(where(-122.8, 37.7, "US")[1]).toBe("California");
+  });
+  it("sans code postal connu, va au milieu du pays ; sans pays, ne s'affiche pas", () => {
+    const lost = { ...order("1", 1, 0, 0, "CA"), place: null };
+    const [found] = placeOrders(world, [lost], new Map());
+    expect(world.countries[world.regions[found!.region]!.country]![0]).toBe("CA");
+    expect(placeOrders(world, [{ ...lost, country: null }], new Map())).toEqual([]);
+  });
+  it("garde les commandes déjà posées telles quelles d'une lecture à l'autre", () => {
+    const known = new Map();
+    const [first] = placeOrders(world, [order("1", 1, 2, 48)], known);
+    const again = placeOrders(world, [order("1", 1, 2, 48), order("2", 0, 2, 48)], known);
+    expect(again[1]).toBe(first);
+  });
+});
+
+describe("A36 : les hexagones", () => {
+  it("couvrent la Terre, et une case au bord d'une face garde un seul nom", () => {
+    expect(FACES).toHaveLength(20);
+    for (const cells of FINENESS)
+      for (let index = 0; index < 400; index += 1) {
+        const p = onSphere(((index * 137.5) % 360) - 180, Math.asin(1 - (2 * index) / 400) * 57.3);
+        const { id, texels } = cellOf(p, cells);
+        const center = id.split(",").map(Number) as [number, number, number];
+        // Son centre retombe dans la même case, à moins d'une case du point.
+        expect(cellOf(center, cells).id).toBe(id);
+        expect(dot(p, center)).toBeGreaterThan(Math.cos(1.6 / cells));
+        for (const [x, y] of texels) {
+          expect(x).toBeLessThan(GRID * 5);
+          expect(y).toBeLessThan(GRID * 4);
+        }
+      }
+  });
+});
+
+describe("A36 : la caméra", () => {
+  const lens = { width: 800, height: 700, focal: 900, shift: 60 };
+  it("retrouve le point de la Terre sous un pixel", () => {
+    const p = onSphere(-20, 45);
+    const { x, y, isFront } = toScreen(HOME, lens, p);
+    expect(isFront).toBe(true);
+    toGround(HOME, lens, x, y)!.forEach((value, axis) => expect(value).toBeCloseTo(p[axis]!, 6));
+    expect(toGround(HOME, lens, 5, 5)).toBeNull();
+    expect(toScreen(HOME, lens, onSphere(143, -35)).isFront).toBe(false);
+  });
+  it("tourne par le plus court, à travers le 180e méridien", () => {
+    const there = { ...HOME, lon: 170 };
+    expect(wayTo(there, { lon: -170, lat: 35 })).toMatchObject({ dlon: 20, dlat: 0 });
+    expect(turnBy(there, 20, 80)).toMatchObject({ lon: -170, lat: 85 });
+  });
+});
+
+describe("A36 : les comptes", () => {
+  const days = readDays([
+    ["a", "2026-01-01", 2, 30, 12],
+    ["a", "2026-01-03", 1, 10, -4],
+    ["b", "2026-01-03", 1, 5, 2],
+  ]);
+  const first = days[0]!.day;
+  it("additionne un jour, ou tout jusque-là", () => {
+    expect(sumsAt(days, first + 2.4, false)).toEqual({ sales: 2, revenue: 15, profit: -2 });
+    expect(sumsAt(days, first + 2.4, true)).toEqual({ sales: 4, revenue: 45, profit: 10 });
+    expect(readSeries(days, "profit", false, first, first + 3)).toMatchObject({
+      values: [12, 0, -2, 0],
+      high: 12,
+      low: -2,
+    });
+    expect(readSeries(days, "sales", true, first, first + 3).values).toEqual([2, 2, 4, 4]);
+  });
+  it("groupe ce qui est proche, et un trait disparaît en trente jours", () => {
+    const orders = placed(
+      order("1", 100, 2.35, 48.86),
+      order("2", 101, 2.1, 48.8),
+      order("3", 102, 5.37, 43.3),
+    );
+    const sizes = (km: number) => clusterOrders(orders, km).map((one) => one.orders.length);
+    expect(sizes(200)).toEqual([2, 1]);
+    expect(sizes(5)).toEqual([1, 1, 1]);
+    expect([remaining(-1), remaining(0), remaining(30)]).toEqual([0, 1, 0]);
+    // Dix commandes le même jour, puis une bien plus tard : le plus haut reste dix.
+    const many = Array.from({ length: 10 }, (_, index) => order(`${index}`, 100, 2.35, 48.86));
+    const spikes = clusterOrders(placed(...many, order("z", 200, 2.35, 48.86)), 200);
+    expect(highest(spikes)).toBeCloseTo(10, 9);
+  });
+  it("cache, remontre ou isole une boutique, sans jamais toutes les cacher", () => {
+    const all = ["a", "b", "c"];
+    expect(toggleShop(all, [], "a", false)).toEqual(["a"]);
+    expect(toggleShop(all, ["a"], "a", false)).toEqual([]);
+    expect(toggleShop(all, [], "b", true)).toEqual(["a", "c"]);
+    expect(toggleShop(all, ["a", "c"], "b", true)).toEqual([]);
+    expect(toggleShop(all, ["a", "c"], "b", false)).toEqual([]);
+  });
+});
+
+describe("A36 : l'accès au globe", () => {
+  it("la ligne, l'adresse et la zone existent, et le mode normal les cache", () => {
+    expect(source("../../components/Sidebar.tsx")).toContain("<GlobeSidebarRow />");
+    expect(source("../../routes/_chat.tsx")).toContain("useShownGlobe(modalOpen)");
+    for (const file of ["./GlobeSidebarRow.tsx", "../panes/paneActions.tsx"])
+      expect(source(file)).toContain("useAtlasNormalMode()");
+    expect(source("../panes/AtlasPanes.tsx")).toContain("!useAtlasNormalMode() && leaf.globe");
+  });
+});

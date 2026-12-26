@@ -3,7 +3,7 @@
 import * as NodeFS from "node:fs";
 import { expect, it } from "vite-plus/test";
 import {
-  addGraph,
+  addRight,
   closePane,
   contentKey,
   crossingSeparator,
@@ -37,7 +37,7 @@ it("divise, ferme, et rend la place à la voisine", () => {
 it("un graphe se met à droite de toutes les zones, et une session peut le remplacer", () => {
   let state = splitPane(parsePanes("", T), "main", "col", { split: "s", leaf: "b" });
   const before = state.root;
-  state = addGraph(state, "C:/a", { split: "g", leaf: "c" });
+  state = addRight(state, { graph: "C:/a" }, { split: "g", leaf: "c" });
   expect(state).toMatchObject({ active: "c", root: { dir: "row", a: before } });
   const shown = () => leaves(state.root).map(contentKey);
   expect(shown()).toEqual(["e:t", null, "graph:C:/a"]);

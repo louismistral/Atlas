@@ -8,12 +8,13 @@ export interface PaneThread {
   readonly environmentId: string;
   readonly threadId: string;
 }
-/** Ce qu'une zone montre : une session, une nouvelle session pas encore envoyée, ou un graphe (A35). */
+/** Ce qu'une zone montre : une session, une nouvelle session pas encore envoyée, un graphe (A35) ou le globe (A36). */
 export interface PaneContent {
   readonly thread: PaneThread | null;
   readonly draft?: string;
   /** Le dossier du graphe. */
   readonly graph?: string;
+  readonly globe?: true;
 }
 export type Pane =
   | ({ readonly kind: "leaf"; readonly id: string } & PaneContent)
@@ -81,19 +82,21 @@ export const setLeaf = (state: PanesState, id: string, content: PaneContent): Pa
   root: mapPane(state.root, id, () => ({ kind: "leaf", id, ...content })),
 });
 /** Nom de ce qu'une zone montre ; null : rien. */
-export const contentKey = ({ thread, draft, graph }: PaneContent) =>
+export const contentKey = ({ thread, draft, graph, globe }: PaneContent) =>
   thread !== null
     ? `${thread.environmentId}:${thread.threadId}`
     : draft !== undefined
       ? `draft:${draft}`
       : graph !== undefined
         ? `graph:${graph}`
-        : null;
+        : globe
+          ? "globe"
+          : null;
 
-/** [Atlas] A35 : ajoute un graphe à droite de toutes les zones, sur toute la hauteur ; il devient actif. */
-export const addGraph = (
+/** [Atlas] A35, A36 : ajoute un graphe ou le globe à droite de toutes les zones, sur toute la hauteur ; il devient actif. */
+export const addRight = (
   { root }: PanesState,
-  graph: string,
+  content: Pick<PaneContent, "graph" | "globe">,
   ids: { split: string; leaf: string },
 ): PanesState => ({
   root: {
@@ -102,7 +105,7 @@ export const addGraph = (
     dir: "row",
     ratio: 0.5,
     a: root,
-    b: { kind: "leaf", id: ids.leaf, thread: null, graph },
+    b: { kind: "leaf", id: ids.leaf, thread: null, ...content },
   },
   active: ids.leaf,
 });

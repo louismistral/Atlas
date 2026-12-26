@@ -9,13 +9,15 @@ import { retainThreadFindForRoute } from "../components/chat/threadFindStore";
 import { ThreadLinkPrompt } from "../components/promptLinks/ThreadLinkPrompt";
 import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
 import { useShownGraph } from "../atlas/graph/graphRoute"; // [Atlas] A35
+import { useShownGlobe } from "../atlas/globe/globeRoute"; // [Atlas] A36
 
 function ChatRouteLayout() {
   // Render both routes here so draft promotion keeps the same ChatView mounted.
   const { shownTarget: shownThread, modalOpen } = useShownThreadRouteTarget();
   // [Atlas] A35 : un graphe s'affiche au même endroit qu'une session, pour garder les autres zones en place
   const shownGraph = useShownGraph(modalOpen);
-  const shownTarget = shownThread ?? shownGraph;
+  const shownGlobe = useShownGlobe(modalOpen); // [Atlas] A36
+  const shownTarget = shownThread ?? shownGraph ?? shownGlobe;
   return (
     <>
       {shownTarget?.kind === "server" && !modalOpen ? (

@@ -1,0 +1,94 @@
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch, effecttsgo/global-date -- clé et données du globe, sur le PC de Louis.
+// [Atlas] A36 : routes du globe des commandes. Tout vient de Tracklog, dont l'adresse et la clé sont dans
+// `~/.claude/atlas/tracklog.json` ({ url, token }), jamais dans le dépôt, qui est public.
+import * as NodeFSP from "node:fs/promises";
+import * as NodeOS from "node:os";
+import * as NodePath from "node:path";
+import {
+  AuthFilesystemReadScope,
+  AuthOrchestrationOperateScope,
+  type GlobeData,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { HttpRouter, HttpServerResponse } from "effect/http";
+
+import * as ServerConfig from "../../config.ts";
+import { authenticateRawRouteWithScope } from "../../http.ts";
+import { createGlobe, EMPTY_STATE, type GlobeState } from "./globe.ts";
+import { locate } from "./places.ts";
+
+const keyFile = NodePath.join(NodeOS.homedir(), ".claude", "atlas", "tracklog.json");
+const OFF: GlobeData = {
+  shops: [],
+  orders: [],
+  days: [],
+  checkedAt: null,
+  isChecking: false,
+  problem: "off",
+};
+
+async function readKey() {
+  const text = await NodeFSP.readFile(keyFile, "utf8").catch(() => null);
+  if (text === null) return null;
+  const { url, token } = JSON.parse(text) as { url?: unknown; token?: unknown };
+  if (typeof url !== "string" || typeof token !== "string") return null;
+  // La clé ne part jamais en clair sur le réseau.
+  const { protocol, hostname } = new URL(url);
+  return protocol === "https:" || hostname === "127.0.0.1" ? { url, token } : null;
+}
+
+async function open(dir: string) {
+  const file = NodePath.join(dir, "globe.json");
+  const saved = await NodeFSP.readFile(file, "utf8")
+    .then((text) => ({ ...EMPTY_STATE, ...(JSON.parse(text) as GlobeState) }))
+    .catch(() => EMPTY_STATE);
+  return createGlobe(saved, {
+    now: () => Date.now(),
+    locate: (addresses) => locate(NodePath.join(dir, "postal codes"), addresses),
+    save: async (state) => {
+      await NodeFSP.mkdir(dir, { recursive: true });
+      await NodeFSP.writeFile(`${file}.new`, JSON.stringify(state));
+      await NodeFSP.rename(`${file}.new`, file);
+    },
+    ask: async (body) => {
+      const key = await readKey();
+      if (key === null) throw new Error("no key");
+      const response = await fetch(key.url, {
+        method: "POST",
+        headers: { authorization: `Bearer ${key.token}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+        // Une synchro de Tracklog relit Etsy et Gelato.
+        signal: AbortSignal.timeout(150_000),
+      });
+      if (!response.ok) throw new Error(`tracklog ${response.status}`);
+      return response.json();
+    },
+  });
+}
+
+let opened: ReturnType<typeof open> | null = null;
+async function answer(dir: string, isAsked: boolean) {
+  if ((await readKey().catch(() => null)) === null) return JSON.stringify(OFF);
+  const globe = await (opened ??= open(dir));
+  void globe.check(isAsked);
+  return JSON.stringify(globe.data());
+}
+
+const globeRoute = (method: "GET" | "POST") =>
+  HttpRouter.add(
+    method,
+    "/api/atlas/globe",
+    Effect.gen(function* () {
+      yield* authenticateRawRouteWithScope(
+        method === "POST" ? AuthOrchestrationOperateScope : AuthFilesystemReadScope,
+      );
+      const { stateDir } = yield* ServerConfig.ServerConfig;
+      const dir = NodePath.join(stateDir, "atlas-globe");
+      const body = yield* Effect.promise(() => answer(dir, method === "POST"));
+      return HttpServerResponse.text(body, { contentType: "application/json" });
+    }),
+  );
+
+/** GET : les données, relues si c'est l'heure. POST : relues tout de suite. */
+export const layer = Layer.mergeAll(globeRoute("GET"), globeRoute("POST"));

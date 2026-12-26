@@ -44,6 +44,21 @@ See how far a project goes and edit its instructions. Choose **Graph** at the to
 
 The graph works on the computer that runs Atlas.
 
+## Globe of orders
+
+<!-- [Atlas] A36 : globe des commandes. -->
+
+See where your orders come from and watch new ones arrive. Choose **Globe** in the sidebar, or the globe button at the top right to open it beside your threads. Orders and figures come from Tracklog. Normal mode hides the globe.
+
+- **Map**: Drag to turn the globe and scroll to zoom. Colors count the orders up to the date shown, by country, then by region, then by hexagon as you zoom in. Move the **Detail** slider to choose yourself, or turn **Auto** back on to follow the zoom.
+- **Lines**: Each line stands where orders were delivered. It is red on the day of an order, then shrinks and turns pink over 30 days. From far away, orders less than 200 km apart share a line.
+- **Time**: Drag the ruler, scroll it, or click a day. **Today** comes back to now, and play runs through the days.
+- **Figures**: Choose **Sales**, **Revenue**, or **Profit** for the chart, and **Per day** or **Total**.
+- **Shops**: Click a shop to hide it, or Ctrl+click to show only that one.
+- **New orders**: Atlas checks every 10 minutes while the globe is open, or when you press the refresh button. A new order lights up the whole globe, unless you are looking at an earlier date or playing the days.
+
+Postal code positions come from [GeoNames](https://www.geonames.org) (CC BY 4.0).
+
 ## Inline review comments
 
 Select lines in any diff or workspace file to leave a review comment. Comments attach to your composer as inline context chips so you can collect feedback across multiple files and send it to the agent in one message.

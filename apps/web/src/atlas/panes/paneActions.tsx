@@ -1,17 +1,19 @@
 // [Atlas] A23 : boutons « diviser » dans l'en-tête de la session, à côté du bouton des détails.
 // Fichier à part : AtlasPanes importe ChatView, qui affiche ces boutons.
-import { Columns2Icon, Rows2Icon, WaypointsIcon } from "lucide-react";
+import { Columns2Icon, GlobeIcon, Rows2Icon, WaypointsIcon } from "lucide-react";
 import { createContext, use, type ComponentProps, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
 import { Button } from "../../components/ui/button";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../../components/ui/tooltip";
 import { cn } from "../../lib/utils";
+import { useAtlasNormalMode } from "../modes/AtlasModes";
 
 // Les actions de la zone qui contient la vue, lues par les boutons de l'en-tête de la session.
 export const PaneActionsContext = createContext<{
   readonly split: (dir: "row" | "col") => void;
   readonly addGraph: () => void; // [Atlas] A35
+  readonly addGlobe: () => void; // [Atlas] A36
   /** [Atlas] A35 : montre un fichier ou un dossier, par son chemin complet, dans le graphe ouvert ou un nouveau. */
   readonly openInGraph: (path: string, line?: number) => void;
   /** [Atlas] A35 : écrit un lien dans la saisie de la session affichée à côté, et y met le curseur. */
@@ -28,11 +30,12 @@ export function InTopBar({ children }: { readonly children: ReactNode }) {
   return topBar === null ? null : createPortal(children, topBar);
 }
 
-/** L'en-tête de la session ; son titre laisse la place de nos trois boutons, que T3 ne compte pas. */
+/** L'en-tête de la session ; son titre laisse la place de nos boutons, quatre avec le globe, que T3 ne compte pas. */
 export function AtlasTopBarHeader(props: ComponentProps<"header">) {
+  const margin = useAtlasNormalMode() ? "[&>:last-child]:mr-24" : "[&>:last-child]:mr-32";
   return (
     <InTopBar>
-      <header {...props} className={cn(props.className, "[&>:last-child]:mr-24")} />
+      <header {...props} className={cn(props.className, margin)} />
     </InTopBar>
   );
 }
@@ -40,6 +43,7 @@ export function AtlasTopBarHeader(props: ComponentProps<"header">) {
 /** Diviser à droite / en bas, à côté du bouton des détails de la session ; rien hors des zones. */
 export function AtlasPaneButtons() {
   const actions = use(PaneActionsContext);
+  const isNormal = useAtlasNormalMode();
   if (actions === null) return null;
   return (
     <>
@@ -52,6 +56,11 @@ export function AtlasPaneButtons() {
       <HeaderButton label="Split right with the graph" onClick={actions.addGraph}>
         <WaypointsIcon className="size-4" />
       </HeaderButton>
+      {isNormal ? null : (
+        <HeaderButton label="Split right with the globe" onClick={actions.addGlobe}>
+          <GlobeIcon className="size-4" />
+        </HeaderButton>
+      )}
     </>
   );
 }

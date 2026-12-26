@@ -315,6 +315,7 @@ import { useAtlasModeFilter } from "../atlas/modes/AtlasModes";
 import { atlasVisibleThreads } from "../atlas/modes/modes";
 // [Atlas] A35 : la ligne du graphe
 import { GraphSidebarRow } from "../atlas/graph/GraphSidebarRow";
+import { GlobeSidebarRow } from "../atlas/globe/GlobeSidebarRow"; // [Atlas] A36
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -3601,6 +3602,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             />
             {/* [Atlas] A35 : au-dessus des sessions épinglées, le graphe s'ouvre comme une session */}
             <GraphSidebarRow />
+            {/* [Atlas] A36 : le globe des commandes */}
+            <GlobeSidebarRow />
           </SidebarGroup>
         }
       >

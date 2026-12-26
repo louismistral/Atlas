@@ -12,7 +12,7 @@ import {
   SlidersHorizontalIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import { type CSSProperties, type ReactNode, useRef, useState } from "react";
+import { type ReactNode, useRef, useState } from "react";
 
 import { FileSurfaceAction } from "../../components/files/fileSurfaceChrome";
 import { Button } from "../../components/ui/button";
@@ -36,6 +36,7 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Switch } from "../../components/ui/switch";
 import { ToggleGroup, ToggleGroupItem } from "../../components/ui/toggle-group";
 import { cn } from "../../lib/utils";
+import { Slider } from "../Slider";
 import {
   FAMILY_COLORS,
   GRAPH_DIVISIONS,
@@ -442,33 +443,6 @@ function FilterMenu({ pane, scan, menu }: MenuProps) {
   );
 }
 
-function Slider(props: {
-  readonly label: string;
-  readonly value: number;
-  readonly min: number;
-  readonly max: number;
-  readonly step: number;
-  readonly onChange: (value: number) => void;
-}) {
-  const { label, value, min, max, step, onChange } = props;
-  // Un seul niveau à montrer : le curseur est au bout.
-  const part = max > min ? (value - min) / (max - min) : 1;
-  return (
-    <input
-      type="range"
-      aria-label={label}
-      className="settings-slider w-full min-w-0"
-      {...{ min, max, step, value }}
-      style={
-        {
-          "--settings-slider-progress": `${part * 100}%`,
-          "--settings-slider-fill-offset": `${0.5 - part}rem`,
-        } as CSSProperties
-      }
-      onChange={(event) => onChange(Number(event.currentTarget.value))}
-    />
-  );
-}
 /** Nom, curseur, valeur, interrupteur : les colonnes restent alignées d'une ligne à l'autre. */
 const SETTING = "grid h-7 items-center gap-2 text-xs";
 const SettingValue = ({ children }: { readonly children: ReactNode }) => (

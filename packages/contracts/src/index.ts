@@ -85,3 +85,4 @@ export * from "./readAloud.ts";
 export * from "./atlas/turnTokens.ts"; // [Atlas] A4 : jetons du tour pour la barre du cache
 export * from "./atlas/cacheMode.ts"; // [Atlas] A24 : compacter / rien / garder chaud, par session
 export * from "./atlas/graph.ts"; // [Atlas] A35 : graphe des fichiers
+export * from "./atlas/globe.ts"; // [Atlas] A36 : globe des commandes

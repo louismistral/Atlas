@@ -82,7 +82,7 @@ export function ThreadRouteView({
   target,
   background = false,
 }: {
-  target: ThreadRouteTarget | { kind: "graph"; folder: string }; // [Atlas] A35
+  target: ThreadRouteTarget | { kind: "graph"; folder: string } | { kind: "globe" }; // [Atlas] A35, A36
   background?: boolean;
 }) {
   const navigate = useNavigate();
@@ -192,8 +192,8 @@ export function ThreadRouteView({
 
   let view: React.ReactNode = null;
   let redirect: React.ReactNode = null;
-  if (target.kind === "graph") {
-    // [Atlas] A35 : la zone active dessine le graphe elle-même
+  if (target.kind === "graph" || target.kind === "globe") {
+    // [Atlas] A35, A36 : la zone active dessine le graphe ou le globe elle-même
   } else if (target.kind === "draft") {
     if (
       draftSession &&
@@ -280,6 +280,7 @@ export function ThreadRouteView({
             routeThread={target.kind === "server" ? target.threadRef : null}
             routeDraft={draftId}
             routeGraph={target.kind === "graph" ? target.folder : null}
+            routeGlobe={target.kind === "globe"}
           >
             {view}
           </AtlasPanes>

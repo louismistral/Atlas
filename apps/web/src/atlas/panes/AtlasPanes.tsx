@@ -30,8 +30,9 @@ import {
   useFolderToOpen,
   useGraphStore,
 } from "../graph/graphStore";
+import { useAtlasNormalMode } from "../modes/AtlasModes";
 import {
-  addGraph,
+  addRight,
   closePane,
   contentKey,
   crossingSeparator,
@@ -51,6 +52,7 @@ import {
 import { PaneActionsContext, TopBarContext } from "./paneActions";
 
 const AtlasGraphPane = lazy(() => import("../graph/AtlasGraphPane")); // [Atlas] A35
+const AtlasGlobePane = lazy(() => import("../globe/AtlasGlobePane")); // [Atlas] A36
 const TEXT = Schema.String;
 
 // [Atlas] A35 : au démarrage, oublie les fichiers ouverts dans les graphes dont la zone n'existe plus.
@@ -82,6 +84,7 @@ interface Ctx {
   readonly routeView: ReactNode;
   readonly activate: (leaf: LeafPane, refocus: boolean) => void;
   readonly addGraph: () => void;
+  readonly addGlobe: () => void;
   readonly openInGraph: (from: LeafPane, path: string, line?: number) => void;
   readonly addToChat: (link: string) => void;
   readonly close: (leaf: LeafPane) => void;
@@ -97,6 +100,8 @@ export function AtlasPanes(props: {
   routeDraft: DraftId | null;
   /** [Atlas] A35 : le dossier du graphe, quand l'adresse est celle d'un graphe. */
   routeGraph: string | null;
+  /** [Atlas] A36 : l'adresse est celle du globe. */
+  routeGlobe: boolean;
   children: ReactNode;
 }) {
   const navigate = useNavigate();
@@ -107,7 +112,7 @@ export function AtlasPanes(props: {
   // [Atlas] A35 : où l'on écrivait en quittant une saisie. Sa vue est remplacée quand le graphe prend la main.
   const caret = useRef<{ key: string | null; value: string; at: number } | null>(null);
   const lastRoute = useRef<string | null | undefined>(undefined);
-  const { routeThread, routeDraft, routeGraph } = props;
+  const { routeThread, routeDraft, routeGraph, routeGlobe } = props;
   const state = parsePanes(text, routeThread);
   const save = (next: PanesState) => setText(JSON.stringify(next));
   const active = leaves(state.root).find((leaf) => leaf.id === state.active)!;
@@ -115,6 +120,7 @@ export function AtlasPanes(props: {
     thread: routeThread,
     ...(routeDraft !== null && { draft: routeDraft }),
     ...(routeGraph !== null && { graph: routeGraph }),
+    ...(routeGlobe && { globe: true }),
   };
   const routeKey = contentKey(route);
 
@@ -125,8 +131,10 @@ export function AtlasPanes(props: {
     const changed = lastRoute.current !== routeKey;
     lastRoute.current = routeKey;
     const shown = contentKey(active);
-    if (routeKey !== null && (changed || shown === null) && shown !== routeKey)
-      save(setLeaf(state, active.id, route));
+    if (routeKey === null || !(changed || shown === null) || shown === routeKey) return;
+    // [Atlas] A36 : un seul globe ; déjà à l'écran, il reprend la main.
+    const globe = routeGlobe && leaves(state.root).find((leaf) => leaf.globe);
+    save(globe ? { ...state, active: globe.id } : setLeaf(state, active.id, route));
   });
 
   // [Atlas] A35 : un graphe s'ouvre sur le dossier de la dernière session, sinon sur le dernier montré
@@ -139,6 +147,10 @@ export function AtlasPanes(props: {
   }, [routeThread, routeDraft, routeGraph]);
 
   const open = (leaf: LeafPane | undefined) => {
+    if (leaf?.globe) {
+      void navigate({ to: "/globe" });
+      return;
+    }
     if (leaf?.graph !== undefined) {
       void navigate({ to: "/graph", search: { folder: leaf.graph } });
       return;
@@ -165,8 +177,13 @@ export function AtlasPanes(props: {
   };
   const openGraph = () => {
     const folder = active.graph ?? folderToOpen;
-    save(addGraph(state, folder, { split: newId(), leaf: newId() }));
+    save(addRight(state, { graph: folder }, { split: newId(), leaf: newId() }));
     void navigate({ to: "/graph", search: { folder } });
+  };
+  const openGlobe = () => {
+    if (!leaves(state.root).some((leaf) => leaf.globe))
+      save(addRight(state, { globe: true }, { split: newId(), leaf: newId() }));
+    void navigate({ to: "/globe" });
   };
   // La session d'où l'on clique garde la main : on lit le fichier à côté sans la quitter.
   const openInGraph: Ctx["openInGraph"] = (from, path, line) => {
@@ -182,7 +199,7 @@ export function AtlasPanes(props: {
     const id = shown?.id ?? newId();
     const { root } =
       shown === undefined
-        ? addGraph(state, folder, { split: newId(), leaf: id })
+        ? addRight(state, { graph: folder }, { split: newId(), leaf: id })
         : setLeaf(state, id, { thread: null, graph: folder });
     save({ root, active: from.id });
     const pane = { id, folder };
@@ -242,6 +259,7 @@ export function AtlasPanes(props: {
     routeView: props.children,
     activate,
     addGraph: openGraph,
+    addGlobe: openGlobe,
     openInGraph,
     addToChat,
     close,
@@ -420,7 +438,7 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
     isActive && (ctx.routeThread === null || sameThread(leaf.thread, ctx.routeThread));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- le clic dans la saisie d'une zone remplace sa vue : on rend le curseur à la nouvelle saisie
   useEffect(() => {
-    if (!showsRoute || leaf.graph !== undefined) return;
+    if (!showsRoute || leaf.graph !== undefined || leaf.globe) return;
     const asked = ctx.takeRefocus(leaf.id);
     if (asked === null) return;
     const { at } = asked;
@@ -430,6 +448,8 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
   });
   const split = (dir: "row" | "col") =>
     ctx.save(splitPane(ctx.state, leaf.id, dir, { split: newId(), leaf: newId() }));
+  // [Atlas] A36 : devant d'autres gens (mode normal), la zone du globe a l'air vide.
+  const showsGlobe = !useAtlasNormalMode() && leaf.globe === true;
   let content: ReactNode;
   if (leaf.graph !== undefined) {
     content = (
@@ -437,7 +457,13 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
         <AtlasGraphPane id={leaf.id} folder={leaf.graph} active={isActive} />
       </Suspense>
     );
-  } else if (showsRoute) {
+  } else if (showsGlobe) {
+    content = (
+      <Suspense fallback={null}>
+        <AtlasGlobePane active={isActive} />
+      </Suspense>
+    );
+  } else if (showsRoute && !leaf.globe) {
     content = ctx.routeView;
   } else if (leaf.thread !== null) {
     content = (
@@ -490,9 +516,11 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
           >
             {leaf.graph !== undefined
               ? `Graph / ${folderName(leaf.graph)}`
-              : leaf.draft !== undefined
-                ? "New session"
-                : shell?.title}
+              : showsGlobe
+                ? "Globe"
+                : leaf.draft !== undefined
+                  ? "New session"
+                  : shell?.title}
           </button>
           <button
             type="button"
@@ -519,6 +547,7 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
           value={{
             split,
             addGraph: ctx.addGraph,
+            addGlobe: ctx.addGlobe,
             openInGraph: (path, line) => ctx.openInGraph(leaf, path, line),
             addToChat: ctx.addToChat,
           }}

@@ -13,12 +13,11 @@ import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
 import { type DraftId, useComposerDraftStore } from "../../composerDraftStore";
-import { readDesktopPrimaryBearerToken } from "../../environments/primary/desktopAuth";
-import { resolvePrimaryEnvironmentHttpUrl } from "../../environments/primary/target";
 import { resolveStorage } from "../../lib/storage";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { useProject, useQuietThreadShell } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
+import { atlasRequest } from "../request";
 import type { GraphCamera } from "./camera";
 import {
   buildGraph,
@@ -211,29 +210,13 @@ export function useFolderToOpen() {
   return useLastSessionFolder() ?? lastFolder;
 }
 
-async function graphRequest(
-  route: string,
-  params: { readonly path: string; readonly target?: string; readonly root?: string },
-  init?: RequestInit,
-) {
-  const token = await readDesktopPrimaryBearerToken();
-  const url = new URL(resolvePrimaryEnvironmentHttpUrl(route), window.location.href);
-  for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
-  return fetch(url, {
-    ...init,
-    headers: token ? { authorization: `Bearer ${token}` } : {},
-    // Desktop sends its token without cookies, like A32: its CORS refuses credentials.
-    credentials: token ? "omit" : "include",
-  });
-}
-
 let loads = 0;
 /** Par dossier : le numéro de la dernière lecture affichée, et son texte. */
 const applied = new Map<string, { readonly load: number; readonly text: string | null }>();
 export async function loadGraph(root: string) {
   loads += 1;
   const load = loads;
-  const text = await graphRequest("/api/atlas/graph", { path: root })
+  const text = await atlasRequest("/api/atlas/graph", { path: root })
     .then((response) => (response.ok ? response.text() : null))
     .catch(() => null);
   const last = applied.get(root);
@@ -252,7 +235,7 @@ export async function loadGraph(root: string) {
 
 /** Les dossiers du second brain, jusqu'aux projets. */
 export async function loadFolders(top: string) {
-  const response = await graphRequest("/api/atlas/graph/folders", { path: top }).catch(() => null);
+  const response = await atlasRequest("/api/atlas/graph/folders", { path: top }).catch(() => null);
   if (!response?.ok) return;
   const folder = (await response.json()) as GraphFolder;
   useGraphStore.setState(({ folders }) => ({ folders: { ...folders, [top]: folder } }));
@@ -262,7 +245,7 @@ const RETRY_MS = 10_000;
 /** Relit le dossier dès qu'un de ses markdown change, jusqu'à `signal`. */
 export async function followGraph(root: string, signal: AbortSignal) {
   while (!signal.aborted) {
-    const status = await graphRequest("/api/atlas/graph/changes", { path: root }, { signal }).then(
+    const status = await atlasRequest("/api/atlas/graph/changes", { path: root }, { signal }).then(
       (response) => response.status,
       () => 0,
     );
@@ -274,12 +257,12 @@ export async function followGraph(root: string, signal: AbortSignal) {
 
 /** Où mène `[[target]]`, écrit dans un fichier du dossier `from` et lu depuis `root` ; chemin complet, avec `/`. */
 export const findLinkedFile = (from: string, target: string, root: string) =>
-  graphRequest("/api/atlas/graph/link", { path: from, target, root })
+  atlasRequest("/api/atlas/graph/link", { path: from, target, root })
     .then((response) => (response.status === 200 ? response.text() : null))
     .catch(() => null);
 
 /** Ouvre le fichier dans son logiciel, par l'explorateur Windows. */
 export const openGraphFile = (path: string) =>
-  graphRequest("/api/atlas/graph/open", { path }, { method: "POST" })
+  atlasRequest("/api/atlas/graph/open", { path }, { method: "POST" })
     .then((response) => response.ok)
     .catch(() => false);
