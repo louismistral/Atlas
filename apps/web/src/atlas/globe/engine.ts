@@ -122,6 +122,8 @@ const WHITE: Rgb = [1, 1, 1];
 const GLOW: Rgb = [1, 0.9, 0.886];
 /** Le faisceau du jour même monte plus haut que la barre qui le remplacera le lendemain. */
 const BEAM = 1.75;
+/** La longueur d'une branche de la croix d'une commande finie, en pixels. */
+const CROSS = 2.9;
 const SPIN_MS = 180_000;
 const SPIN_FRAME_MS = 44;
 const PLAY_DAYS_PER_S = 8;
@@ -533,6 +535,16 @@ export function createEngine(
       lasts === Infinity
         ? Math.min(ceiling, sum * shrink * BAR_UNIT * (options?.barHeight ?? 1))
         : 0.4 * shrink * (sum / highestSum) ** 0.65;
+    const pixel = camera.alt / lens().focal;
+    /** Le sol autour d'un lieu : tant de pixels vers l'est, tant vers le nord. */
+    const groundAt = (p: Vec) => {
+      const east = unit(cross([0, 1, 0], p));
+      const north = cross(p, east);
+      return (x: number, y: number) => {
+        const on = (axis: 0 | 1 | 2) => p[axis] + (east[axis] * x + north[axis] * y) * pixel;
+        return scale(unit([on(0), on(1), on(2)]), 1.0016);
+      };
+    };
     for (const spike of spikes) {
       let [sum, heat, newest] = [0, 0, 0];
       spike.count = 0;
@@ -558,9 +570,18 @@ export function createEngine(
       spike.height = from ? from.height + (goal - from.height) * ease : goal;
       const color = mix(mix(PINK, RED, freshness(day - newest, lasts)), WHITE, heat * 0.6);
       const base = scale(spike.at, 1.0015);
-      // Le point reste, à la même taille, quand le trait a fini de descendre.
-      const dot = inked(color, 0.95 * grow);
-      line(base, base, dot, dot, 4.2);
+      if (sum > 0) {
+        const dot = inked(color, 0.95 * grow);
+        line(base, base, dot, dot, 4.2);
+      } else {
+        // Le trait a fini de descendre : une croix à plat sur le sol, orientée au nord.
+        const [at, red] = [groundAt(spike.at), inked(RED, 0.95 * grow)];
+        // Trois traits fins côte à côte : l'épaisseur aussi est couchée, un trait large ferait face à l'écran.
+        for (const side of [-0.6, 0, 0.6]) {
+          line(at(-CROSS, side), at(CROSS, side), red, red, 1.1);
+          line(at(side, -CROSS), at(side, CROSS), red, red, 1.1);
+        }
+      }
       // En lecture, un jour passe trop vite : le faisceau ne ferait que clignoter.
       const isToday = Math.floor(newest) === Math.floor(day) && !isPlaying;
       spike.top = isToday ? Math.min(ceiling, spike.height * BEAM) : spike.height;
@@ -579,23 +600,19 @@ export function createEngine(
         line(low, high, core, core, 4.5);
       }
     }
-    const pixel = camera.alt / lens().focal;
     for (const [order, since] of strikes) {
       const { dot, rings } = strike(t - since);
       const { p } = order;
       const base = scale(p, 1.0016);
       const flash = inked(RED, dot);
       line(base, base, flash, flash, 9);
-      const east = unit(cross([0, 1, 0], p));
-      const north = cross(p, east);
+      const ground = groundAt(p);
       for (const { radius: part, alpha } of rings) {
         const color = inked(RED, alpha);
-        const reach = part * 30 * pixel;
+        const reach = part * 30;
         const at = (step: number) => {
           const angle = (step / 40) * 2 * Math.PI;
-          const [x, y] = [Math.cos(angle) * reach, Math.sin(angle) * reach];
-          const on = (axis: 0 | 1 | 2) => p[axis] + east[axis] * x + north[axis] * y;
-          return scale(unit([on(0), on(1), on(2)]), 1.0016);
+          return ground(Math.cos(angle) * reach, Math.sin(angle) * reach);
         };
         for (let step = 0; step < 40; step += 1) line(at(step), at(step + 1), color, color, 1.6);
       }
@@ -608,6 +625,7 @@ export function createEngine(
     const kept = [
       spikesKey,
       camera.alt,
+      lens().focal,
       day.toFixed(3),
       css,
       options?.barHeight,
