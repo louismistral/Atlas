@@ -2,7 +2,7 @@
 // plus longue que la note a de liens.
 import { isElsewhere } from "../graph";
 import { linkGraph, linkSide } from "../links";
-import { at, line, type LookFrame, type PlaceLook, screenOf, short, sum, TAU } from "./look";
+import { at, inkOf, line, type LookFrame, type PlaceLook, screenOf, short, sum, TAU } from "./look";
 import { drawRadialNames, type RadialName } from "./radialNames";
 
 const NAMED = 11.5;
@@ -103,6 +103,7 @@ export const placeLinkCircle: PlaceLook = (data, view) => {
       const isOnScreen = screenOf(context);
       const curve = (from: number, to: number) => {
         const [a, b] = [frame.nodes[from]!, frame.nodes[to]!];
+        if (a.alpha === 0 || b.alpha === 0) return;
         // Une courbe reste entre ses bouts et ses deux points de contrôle.
         const isSeen = isOnScreen(
           Math.min(a.x, b.x, a.x * 0.38, b.x * 0.38) - 2 * thin,
@@ -149,7 +150,7 @@ export const placeLinkCircle: PlaceLook = (data, view) => {
         const end = node.radius + (node.leaving ? 2 : barOf(index));
         const alpha = node.alpha ?? 1;
         context.globalAlpha = (isNear ? 1 : isLinked ? 0.75 : 0.4) * alpha;
-        context.strokeStyle = index === focus ? colors.link : colors.foreground;
+        context.strokeStyle = index === focus ? colors.link : inkOf(frame, node);
         context.lineWidth = isLinked ? 3.2 : 1.8;
         line(context, at(node.radius, node.angle), at(end, node.angle));
         if (!isReadable || node.leaving || !(isLinked || index === focus)) return;

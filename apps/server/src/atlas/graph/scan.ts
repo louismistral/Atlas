@@ -46,11 +46,37 @@ function linkedFolders(root: string) {
   };
 }
 
-type OpenFolder = [name: string, folders: OpenFolder[], files: string[]];
+type OpenFolder = [name: string, folders: OpenFolder[], files: string[], born?: number[]];
+
+const MINUTE_MS = 60_000;
+/** Une archive sans dates écrit 1980 ou 1985. */
+const EARLIEST_MS = Date.UTC(1990, 0);
+/** Par dossier. La naissance d'un fichier ne change pas : elle se demande une fois au disque. */
+const births = new Map<string, ReadonlyMap<string, number>>();
+async function bornIn(folder: string, names: ReadonlyArray<string>) {
+  const known = births.get(folder);
+  const born = await Promise.all(
+    names.map(
+      (name) =>
+        known?.get(name) ||
+        NodeFSP.stat(NodePath.join(folder, name)).then(
+          ({ birthtimeMs, mtimeMs }) => {
+            // Un fichier copié naît le jour de la copie : sa modification, plus ancienne, dit mieux son âge.
+            const isOlder = mtimeMs > EARLIEST_MS && mtimeMs < birthtimeMs;
+            return Math.floor((isOlder ? mtimeMs : birthtimeMs || mtimeMs) / MINUTE_MS);
+          },
+          () => 0,
+        ),
+    ),
+  );
+  births.set(folder, new Map(names.map((name, index) => [name, born[index]!])));
+  return born;
+}
 
 export async function scanFolder(
   root: string,
   maxEntries = MAX_ENTRIES,
+  isDated = false,
 ): Promise<Omit<GraphScan, "links">> {
   const tree: OpenFolder = [NodePath.basename(root) || root, [], []];
   const hidden = new Set<string>();
@@ -87,6 +113,7 @@ export async function scanFolder(
         entries += 1;
       }
     }
+    if (isDated) folder[3] = await bornIn(folderPath, folder[2]);
     return next;
   };
 

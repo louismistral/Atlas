@@ -19,6 +19,8 @@ import { useProject, useQuietThreadShell } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { atlasRequest } from "../request";
 import type { GraphCamera } from "./camera";
+import { GRAPH_LOOKS } from "./looks/looks";
+import { useGraphTimes } from "./time";
 import {
   buildGraph,
   DEFAULT_GRAPH_FILTERS,
@@ -74,9 +76,9 @@ export const useGraphStore = create<GraphStore>()(
     }),
     {
       name: "atlas:graph",
-      version: 6,
+      version: 7,
       // Version 1 : d'autres familles, les filtres repartent de zéro. Version 5 : Group above a un
-      // curseur ; un seuil plus haut que son bout veut dire sans limite. Version 6 : `showFolders`.
+      // curseur ; un seuil plus haut que son bout veut dire sans limite. Versions 6 et 7 : `showFolders`, `color`.
       migrate: (saved, version) => {
         const kept = saved as Pick<GraphStore, "filters" | "lastFolder" | "lastSession">;
         const filters = { ...DEFAULT_GRAPH_FILTERS, ...(version > 1 && kept.filters) };
@@ -211,6 +213,18 @@ export function useFolderToOpen() {
   return useLastSessionFolder() ?? lastFolder;
 }
 
+let isDated = false;
+/** Lire l'âge de chaque fichier prend une seconde la première fois : seulement quand un graphe s'en sert. */
+const wantsDates = () => {
+  const { filters, views } = useGraphStore.getState();
+  isDated ||=
+    [filters, ...Object.values(views)].some(usesDates) ||
+    Object.values(useGraphTimes.getState()).some((time) => time !== undefined);
+  return isDated;
+};
+export const usesDates = ({ color, look }: GraphFilters) =>
+  color === "age" || GRAPH_LOOKS.some(({ id, isDated }) => id === look && isDated);
+
 /** Par dossier : le numéro que le serveur a donné à la version affichée. */
 const versions = new Map<string, string>();
 async function readGraph(root: string) {
@@ -221,6 +235,7 @@ async function readGraph(root: string) {
     const response = await atlasRequest("/api/atlas/graph", {
       path: root,
       ...(known && { known }),
+      ...(wantsDates() && { dated: "1" }),
     });
     // Rien n'a changé : le graphe ne bouge pas.
     if (response.status === 204 && known) {

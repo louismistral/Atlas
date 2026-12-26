@@ -10,7 +10,10 @@ import { NothingHere } from "./LinksCanvas";
 export function FoldersCanvas({
   data,
   ...props
-}: { readonly data: GraphData } & Omit<ComponentProps<typeof GraphCanvas>, "nodes" | "edges">) {
+}: { readonly data: GraphData } & Omit<
+  ComponentProps<typeof GraphCanvas>,
+  "data" | "nodes" | "edges"
+>) {
   const { pane, selected } = props;
   const view = useGraphView(pane);
   const expanded = expandedInside(pane.folder, view.expanded);
@@ -18,7 +21,7 @@ export function FoldersCanvas({
   const edges = view.showLinks ? folderEdges(data, nodes, view) : [];
   return (
     <>
-      <GraphCanvas {...props} nodes={nodes} edges={edges} />
+      <GraphCanvas {...props} data={data} nodes={nodes} edges={edges} />
       {nodes.length === 1 ? (
         <NothingHere>
           {data.files.size === 0

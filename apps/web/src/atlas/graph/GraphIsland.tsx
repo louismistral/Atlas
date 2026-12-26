@@ -5,10 +5,14 @@ import {
   FolderClockIcon,
   FolderGit2Icon,
   FolderTreeIcon,
+  HistoryIcon,
   Link2Icon,
   ListFilterIcon,
   MaximizeIcon,
   PaletteIcon,
+  PauseIcon,
+  PlayIcon,
+  ShapesIcon,
   SlidersHorizontalIcon,
   TriangleAlertIcon,
 } from "lucide-react";
@@ -68,6 +72,7 @@ import {
 import type { GraphData } from "./links";
 import { GRAPH_LOOKS } from "./looks/looks";
 import type { GraphForces } from "./simulation";
+import { togglePlay, useGraphTimes } from "./time";
 
 const PLACE_ICONS: Record<GraphPlace, typeof FolderClockIcon> = {
   temp: FolderClockIcon,
@@ -76,6 +81,10 @@ const PLACE_ICONS: Record<GraphPlace, typeof FolderClockIcon> = {
 const MODES = [
   { value: "folders", label: "By folder", Icon: FolderTreeIcon },
   { value: "links", label: "By link", Icon: Link2Icon },
+] as const;
+const COLORS = [
+  { value: "type", label: "Color by type", Icon: ShapesIcon },
+  { value: "age", label: "Color by age", Icon: HistoryIcon },
 ] as const;
 const DIRECTIONS = [
   {
@@ -115,6 +124,18 @@ const FORCES: ReadonlyArray<{
 
 const number = (value: number) => value.toLocaleString("en-US");
 
+const Gap = () => <span className="mx-0.5 h-4 w-px bg-border" />;
+const Choices = (props: { readonly of: typeof MODES | typeof COLORS }) =>
+  props.of.map(({ value, label, Icon }) => (
+    <SharedTooltipTrigger
+      key={value}
+      render={<ToggleGroupItem value={value} aria-label={label} />}
+      label={label}
+    >
+      <Icon className="size-3.5" />
+    </SharedTooltipTrigger>
+  ));
+
 interface OneMenu {
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
@@ -136,6 +157,7 @@ export function GraphIsland({
   readonly failed: boolean;
 }) {
   const view = useGraphView(pane);
+  const isPlaying = useGraphTimes((times) => times[pane.id]?.isPlaying === true);
   const [opened, setOpened] = useState<"look" | "filter" | "display" | null>(null);
   const menu = (id: "look" | "filter" | "display"): OneMenu => ({
     open: opened === id,
@@ -151,11 +173,18 @@ export function GraphIsland({
       role="toolbar"
       aria-label="Graph settings"
       className={cn(
-        "dropdown-glass absolute bottom-3 left-1/2 flex -translate-x-1/2 items-center gap-1 rounded-xl p-1 shadow-lg/10",
+        "dropdown-glass absolute inset-x-2 bottom-3 mx-auto flex w-fit flex-wrap items-center justify-center gap-1 rounded-xl p-1 shadow-lg/10",
         // Devant l'ombre du menu ouvert, qui l'effacerait ; et un clic suffit pour passer à l'autre menu.
         opened !== null && "z-[131]",
       )}
     >
+      <FileSurfaceAction
+        label={isPlaying ? "Pause" : "Play the days"}
+        onPress={() => togglePlay(pane.id)}
+      >
+        {isPlaying ? <PauseIcon className="size-3.5" /> : <PlayIcon className="size-3.5" />}
+      </FileSurfaceAction>
+      <Gap />
       <ToggleGroup
         aria-label="What places the files"
         value={view.look ? [] : [view.mode]}
@@ -166,18 +195,20 @@ export function GraphIsland({
           setGraphFilters(pane, { mode, look: null });
         }}
       >
-        {MODES.map(({ value, label, Icon }) => (
-          <SharedTooltipTrigger
-            key={value}
-            render={<ToggleGroupItem value={value} aria-label={label} />}
-            label={label}
-          >
-            <Icon className="size-3.5" />
-          </SharedTooltipTrigger>
-        ))}
+        <Choices of={MODES} />
       </ToggleGroup>
       <LookMenu pane={pane} menu={menu("look")} />
-      <span className="mx-0.5 h-4 w-px bg-border" />
+      <Gap />
+      <ToggleGroup
+        aria-label="What colors the files"
+        value={[view.color]}
+        onValueChange={([value]) => {
+          const color = COLORS.find((entry) => entry.value === value)?.value;
+          if (color) setGraphFilters(pane, { color });
+        }}
+      >
+        <Choices of={COLORS} />
+      </ToggleGroup>
       <FilterMenu pane={pane} scan={scan} menu={menu("filter")} />
       {view.look ? null : <DisplayPopover pane={pane} scan={scan} menu={menu("display")} />}
       <FileSurfaceAction label="Show the whole graph" onPress={() => setGraphCamera(pane, null)}>
@@ -227,7 +258,10 @@ function LookMenu({ pane, menu }: Omit<MenuProps, "scan">) {
       </SharedTooltipTrigger>
       <MenuPopup side="top" sideOffset={8}>
         <MenuRadioGroup value={look ?? null}>
-          {GRAPH_LOOKS.map(({ id, mode, label: name, hint }) => (
+          {GRAPH_LOOKS.map(({ id, mode, label: name, hint, isSpace }, index) => [
+            index > 0 && isSpace !== GRAPH_LOOKS[index - 1]!.isSpace ? (
+              <MenuSeparator key="space" />
+            ) : null,
             <SharedTooltipTrigger
               key={id}
               side="right"
@@ -246,8 +280,8 @@ function LookMenu({ pane, menu }: Omit<MenuProps, "scan">) {
               }
             >
               {name}
-            </SharedTooltipTrigger>
-          ))}
+            </SharedTooltipTrigger>,
+          ])}
         </MenuRadioGroup>
       </MenuPopup>
     </Menu>
@@ -288,7 +322,9 @@ const Swatch = ({ family }: { readonly family: GraphFamily }) => (
 function FilterMenu({ pane, scan, menu }: MenuProps) {
   const view = useGraphView(pane);
   const byLinks = view.mode === "links";
-  const counts = filterCounts((byLinks ? scan.linked : scan.files).values(), view);
+  /** Web montre aussi, autour, les fichiers sans lien. */
+  const files = view.look === "web" ? new Map([...scan.files, ...scan.linked]) : scan.linked;
+  const counts = filterCounts((byLinks ? files : scan.files).values(), view);
   // Un type sans aucun fichier ici n'encombre pas la liste.
   const families = GRAPH_FAMILIES.filter(({ id }) => counts.families.has(id));
   // Seule dans sa famille, une division dirait deux fois la même chose, sauf éteinte : il faut pouvoir la rallumer.

@@ -1,11 +1,9 @@
 // [Atlas] A35 : dessine le graphe et traduit les gestes : glisser, molette, clic, double-clic.
-import { graphOpensOutside } from "@t3tools/contracts";
-import { type MouseEvent, type PointerEvent, useLayoutEffect, useRef, useState } from "react";
+import { type PointerEvent, useLayoutEffect, useRef, useState } from "react";
 
-import { contextMenuSourceOf } from "../../contextMenuSource";
 import { useTheme } from "../../hooks/useTheme";
 import { observeResize } from "../../lib/observeResize";
-import { readLocalApi } from "../../localApi";
+import { strike, STRIKE_MS } from "../globe/motion";
 import {
   betweenCameras,
   clampScale,
@@ -15,20 +13,16 @@ import {
   keepInPlace,
   zoomCamera,
 } from "./camera";
-import { FAMILY_COLORS } from "./families";
+import { type Colors, ColorSwatches, createFileColor, readColors } from "./colors";
 import { type GraphFilters, type GraphNode } from "./graph";
-import {
-  expandGraphFolder,
-  type GraphPane,
-  setGraphCamera,
-  useGraphCamera,
-  useGraphView,
-} from "./graphStore";
-import { linkSide } from "./links";
+import { setGraphCamera, useGraphCamera, useGraphView } from "./graphStore";
+import { type GraphData, linkSide } from "./links";
 import type { GraphLook } from "./looks/look";
 import { type GraphScene, moveScene, sceneOf } from "./motion";
 import { createTaken, textWidth } from "./names";
+import { type NodeActions, NodeHint, useNodeClicks } from "./nodeClicks";
 import type { GraphEdge } from "./simulation";
+import { birthsOf, createPast, type Past, timeOf, today, useGraphTimes } from "./time";
 
 const HIT_SLOP = 10;
 const EDGES_AT_ONCE = 200;
@@ -36,25 +30,12 @@ const EDGES_AT_ONCE = 200;
 const DENSE = 1500;
 /** Le temps que les nœuds mettent à rejoindre leur place. */
 const MOVE_MS = 240;
-// Laisse au double-clic le temps d'arriver avant que l'aperçu ne décale le graphe sous le curseur.
-const DOUBLE_CLICK_MS = 250;
 /** Le zoom rejoint ce que demande la molette : les deux tiers du chemin en ce temps. */
 const ZOOM_MS = 70;
 /** Ce qui n'est pas lié au nœud mis en avant : quand on le survole, et plus doucement tant qu'il est sélectionné. */
 const HOVERED = { node: 0.2, branch: 0.1, link: 0.12 };
 const SELECTED = { node: 0.5, branch: 0.2, link: 0.25 };
 
-/** Couleurs lues sur des éléments cachés : le canvas ne comprend pas les variables du thème. */
-const COLOR_CLASSES = {
-  background: "text-background",
-  foreground: "text-foreground",
-  muted: "text-muted-foreground",
-  border: "text-border",
-  link: "text-[#7c3aed] dark:text-[#a78bfa]",
-  accent: "text-[#d92d3a] dark:text-[#f0404a]",
-  ...FAMILY_COLORS,
-} as const;
-export type Colors = Record<keyof typeof COLOR_CLASSES, string>;
 const keyOf = ({ kind, path }: GraphNode) => `${kind}:${path}`;
 function baseSize({ kind, level, degree }: GraphNode) {
   if (level === 0) return 12;
@@ -77,7 +58,7 @@ const REACHED = 8;
 interface Picture {
   readonly nodes: ReadonlyArray<GraphNode>;
   readonly edges: ReadonlyArray<GraphEdge>;
-  readonly view: Pick<GraphFilters, "mode" | "direction" | "showFolders">;
+  readonly view: Pick<GraphFilters, "mode" | "direction" | "showFolders" | "color">;
   /** Numéro du nœud survolé, et du sélectionné ; -1 : aucun. */
   readonly hovered: number;
   readonly target: number;
@@ -170,7 +151,7 @@ function placeLabels(
     const x = centerX + node.x * scale;
     const y = centerY + node.y * scale;
     if (x < -60 || y < -20 || x > size.width + 60 || y > size.height + 20) return;
-    if (!isDrawn(node, index)) return;
+    if (node.alpha === 0 || !isDrawn(node, index)) return;
     const rank = rankOf(node, index);
     // De loin, un grand graphe de liens ne nomme que ses fichiers les plus liés ; zoomer montre les autres.
     if (!byLinks || scale > 0.5 || (node.degree ?? 0) >= 4 / scale || rank < 100)
@@ -232,10 +213,12 @@ function draw(
   labels: ReadonlyArray<GraphLabel>,
   camera: GraphCamera,
   size: Size,
+  day: number,
 ) {
   const { width, height } = size;
   const { centerX, centerY, scale } = screenOf(camera, size);
   const { canvas } = context;
+  const fileColor = createFileColor(colors, view.color, day);
   clearCanvas(context, size);
   const circle = (x: number, y: number, radius: number) => {
     context.beginPath();
@@ -285,7 +268,7 @@ function draw(
   context.strokeStyle = colors.muted;
   context.lineWidth = 1;
   nodes.forEach((node, index) => {
-    if (!node.parent || has(index, TRAIL)) return;
+    if (!node.parent || node.alpha === 0 || has(index, TRAIL)) return;
     context.globalAlpha =
       (focus !== -1 && !has(index, WITHIN) ? dim.branch : 0.32) * (node.alpha ?? 1);
     drawBranch(node, node.parent);
@@ -318,6 +301,7 @@ function draw(
     };
     for (const { from, to, both } of drawn) {
       const [a, b] = [nodes[from]!, nodes[to]!];
+      if (a.alpha === 0 || b.alpha === 0) continue;
       // Par-dessus l'arbre, un lien passe vers le centre : il ne se confond pas avec les branches.
       const bend = byLinks ? 0.5 : 0.28;
       const middleX = centerX + (a.x + b.x) * bend * scale;
@@ -362,6 +346,7 @@ function draw(
 
   const fontFamily = getComputedStyle(canvas).fontFamily;
   nodes.forEach((node, index) => {
+    if (node.alpha === 0) return;
     const x = centerX + node.x * scale;
     const y = centerY + node.y * scale;
     if (x < -20 || y < -20 || x > width + 20 || y > height + 20 || !isDrawn(node, index)) return;
@@ -391,7 +376,7 @@ function draw(
     }
     circle(x, y, radius);
     if (node.kind === "file") {
-      context.fillStyle = colors[node.family ?? "other"];
+      context.fillStyle = fileColor(node);
       context.fill();
       return;
     }
@@ -432,9 +417,10 @@ function drawLook(
   part: number,
   isMoving: boolean,
   { focus, has }: Highlight,
-  target: number,
+  { view, target }: Picture,
   camera: GraphCamera,
   size: Size,
+  day: number,
 ) {
   const ratio = clearCanvas(context, size);
   const { centerX, centerY, scale } = screenOf(camera, size);
@@ -451,6 +437,8 @@ function drawLook(
     focus,
     isOn: (index) => focus === -1 || has(index, TRAIL | WITHIN | NEAR),
     isTrail: (index) => has(index, TRAIL),
+    fileColor: createFileColor(colors, view.color, day),
+    isByAge: view.color === "age",
   });
   const aimed = nodes[target];
   if (!aimed) return;
@@ -518,41 +506,133 @@ function present(
     } else shown.current = { nodes, scene: move ? sceneOf(nodes, folder) : scene };
     const placed = part < 1 ? scene.nodes : nodes;
     const isMoving = part < 1 || zooming.current !== null;
-    const { target } = picture;
+    const day = today();
     if (look)
-      drawLook(context, colors, look, placed, eased, isMoving, lit, target, drawn.current, size);
-    else draw(context, colors, placed, picture, lit, labels, drawn.current, size);
+      drawLook(
+        context,
+        colors,
+        look,
+        placed,
+        eased,
+        isMoving,
+        lit,
+        picture,
+        drawn.current,
+        size,
+        day,
+      );
+    else draw(context, colors, placed, picture, lit, labels, drawn.current, size, day);
   };
   paint(now);
   return () => cancelAnimationFrame(frame);
 }
 
-/** `_theme` : quand il change, les mêmes éléments ont d'autres couleurs. */
-function readColors(swatches: HTMLElement, _theme: unknown) {
-  const { getComputedStyle } = swatches.ownerDocument.defaultView!;
-  return Object.fromEntries(
-    Object.keys(COLOR_CLASSES).map((name, index) => [
-      name,
-      getComputedStyle(swatches.children[index]!).color,
-    ]),
-  ) as Colors;
+/** Au-delà, un anneau par fichier apparu ne se lirait plus. */
+const MOST_RINGS = 90;
+const RING_PX = 17;
+/** Un anneau par fichier qui vient d'apparaître, comme pour une commande sur le globe. */
+export function drawRings(
+  context: CanvasRenderingContext2D,
+  color: string,
+  strikes: Map<number, number>,
+  time: number,
+  spotOf: (index: number) => readonly [x: number, y: number] | null,
+) {
+  context.strokeStyle = color;
+  context.lineWidth = 1.4;
+  for (const [index, since] of strikes) {
+    if (time - since >= STRIKE_MS) {
+      strikes.delete(index);
+      continue;
+    }
+    const spot = spotOf(index);
+    if (spot === null) continue;
+    for (const { radius, alpha } of strike(time - since).rings) {
+      context.globalAlpha = alpha;
+      context.beginPath();
+      context.arc(...spot, radius * RING_PX, 0, 2 * Math.PI);
+      context.stroke();
+    }
+  }
+  context.globalAlpha = 1;
+}
+export function addRings(
+  strikes: Map<number, number>,
+  appeared: ReadonlyArray<number>,
+  time: number,
+) {
+  // Trop d'un coup : quelques-uns, pris partout.
+  const step = Math.max(1, Math.ceil(appeared.length / 8));
+  for (let at = 0; at < appeared.length && strikes.size < MOST_RINGS; at += step)
+    strikes.set(appeared[at]!, time);
 }
 
-export function GraphCanvas(props: {
-  readonly pane: GraphPane;
-  readonly nodes: ReadonlyArray<GraphNode>;
-  readonly edges: ReadonlyArray<GraphEdge>;
-  /** Le style qui a placé ces nœuds, et qui les dessine. */
-  readonly look?: GraphLook;
-  readonly selected: string | null;
-  /** Clic sur un fichier, un dossier ou une page Notion ; null : dans le vide. */
-  readonly onSelect: (node: GraphNode | null) => void;
-  readonly onOpenOutside: (path: string) => void;
-  /** Double-clic sur un dossier : il devient le centre ; `""`, le centre lui-même : on remonte. */
-  readonly onCenter: (path: string) => void;
-  readonly onAddToChat: (node: GraphNode) => void;
-}) {
-  const { pane, nodes, edges, selected, look } = props;
+interface PastShown {
+  readonly source: ReadonlyArray<GraphNode>;
+  readonly past: Past;
+  readonly strikes: Map<number, number>;
+}
+/** Le même dessin, à la date de la règle du temps : il la suit tant qu'elle avance, et rend de quoi arrêter. */
+function presentPast(
+  context: CanvasRenderingContext2D,
+  colors: Colors,
+  picture: Picture,
+  camera: GraphCamera,
+  size: Size,
+  { past, strikes }: PastShown,
+  id: string,
+  isStill: boolean,
+  look: GraphLook | undefined,
+  onClosed: () => void,
+) {
+  const lit = highlight(picture);
+  let frame = 0;
+  const paint = (time: number) => {
+    frame = 0;
+    const state = timeOf(id);
+    const day = state?.day ?? Infinity;
+    const appeared = past.goTo(day, time);
+    if (state?.isPlaying && !isStill) addRings(strikes, appeared, time);
+    const { nodes } = past;
+    const at = Math.min(day, today());
+    if (look)
+      drawLook(context, colors, look, nodes, 1, past.isMoving(), lit, picture, camera, size, at);
+    else {
+      const labels = placeLabels(context, { ...picture, nodes }, lit, camera, size);
+      draw(context, colors, nodes, picture, lit, labels, camera, size, at);
+    }
+    if (strikes.size > 0) {
+      const ratio = window.devicePixelRatio || 1;
+      context.setTransform(ratio, 0, 0, ratio, 0, 0);
+      const { centerX, centerY, scale } = screenOf(camera, size);
+      drawRings(context, colors.accent, strikes, time, (index) => {
+        const { x, y } = nodes[index]!;
+        return [centerX + x * scale, centerY + y * scale];
+      });
+    }
+    if (past.isMoving() || strikes.size > 0) frame = requestAnimationFrame(paint);
+    else if (!state) onClosed();
+  };
+  paint(performance.now());
+  const stop = useGraphTimes.subscribe(() => {
+    if (frame === 0) paint(performance.now());
+  });
+  return () => {
+    stop();
+    cancelAnimationFrame(frame);
+  };
+}
+
+export function GraphCanvas(
+  props: NodeActions & {
+    readonly data: GraphData;
+    readonly nodes: ReadonlyArray<GraphNode>;
+    readonly edges: ReadonlyArray<GraphEdge>;
+    /** Le style qui a placé ces nœuds, et qui les dessine. */
+    readonly look?: GraphLook;
+  },
+) {
+  const { pane, data, nodes, edges, selected, look } = props;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const colorsRef = useRef<HTMLDivElement>(null);
   const drag = useRef<{ x: number; y: number; camera: GraphCamera; moved: boolean } | null>(null);
@@ -561,10 +641,6 @@ export function GraphCanvas(props: {
     null,
   );
   const dragged = useRef(false);
-  const click = useRef<{
-    node: GraphNode;
-    timer?: ReturnType<typeof setTimeout>;
-  } | null>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [hovered, setHovered] = useState<string | null>(null);
   const view = useGraphView(pane);
@@ -575,13 +651,25 @@ export function GraphCanvas(props: {
   /** Le cadrage à l'écran : pendant un mouvement, pas encore `camera`. */
   const drawn = useRef(camera);
   const shown = useRef<Shown | null>(null);
+  /** À une date passée : les nœuds à cette date, jusqu'à ce que tous soient revenus. */
+  const past = useRef<PastShown | null>(null);
+  const isTimed = useGraphTimes((times) => times[pane.id] !== undefined);
+  const { families, hiddenDivisions, hiddenExtensions, onlyExtensions, places } = view;
+  const births = isTimed
+    ? birthsOf(nodes, edges, data.files, {
+        families,
+        hiddenDivisions,
+        hiddenExtensions,
+        onlyExtensions,
+        places,
+      })
+    : null;
   const setCamera = (next: GraphCamera) => setGraphCamera(pane, next);
   const focusIndex = hovered === null ? -1 : nodes.findIndex((node) => keyOf(node) === hovered);
   const focus = nodes[focusIndex] ?? null;
   const sides = focus ? edges.flatMap((edge) => linkSide(edge, focusIndex) ?? []) : [];
-  const count = (side: "link" | "backlink") => sides.filter((entry) => entry[side]).length;
 
-  const { folder } = pane;
+  const { folder, id } = pane;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dessine dans le canvas quand l'image change, thème compris
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
@@ -592,8 +680,32 @@ export function GraphCanvas(props: {
     if (!context) return;
     const target = nodes.findIndex((node) => isAt(node, selected));
     const picture = { nodes, edges, view, hovered: focusIndex, target };
+    if (births !== null && past.current?.source !== nodes)
+      past.current = { source: nodes, past: createPast(nodes, births), strikes: new Map() };
     const state = { folder, isFixed: saved !== null, shown, drawn, zooming };
-    return present(context, colors, picture, camera, size, state, look);
+    const presentNow = () => present(context, colors, picture, camera, size, state, look);
+    if (past.current?.source !== nodes) return presentNow();
+    drawn.current = camera;
+    shown.current = { nodes, scene: sceneOf(nodes, folder) };
+    const isStill = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let stop = () => {};
+    stop = presentPast(
+      context,
+      colors,
+      picture,
+      camera,
+      size,
+      past.current,
+      id,
+      isStill,
+      look,
+      () => {
+        past.current = null;
+        stop();
+        stop = presentNow();
+      },
+    );
+    return () => stop();
   }, [
     nodes,
     edges,
@@ -605,12 +717,15 @@ export function GraphCanvas(props: {
     saved,
     look,
     folder,
+    id,
+    births,
     theme,
     canvasRef,
     colorsRef,
     shown,
     drawn,
     zooming,
+    past,
   ]);
 
   const onResize = useRef<(next: typeof size) => void>(setSize);
@@ -666,8 +781,9 @@ export function GraphCanvas(props: {
     const { x, y } = offset(event);
     let found: GraphNode | null = null;
     let closest = HIT_SLOP;
-    for (const node of nodes) {
+    for (const [index, node] of nodes.entries()) {
       if (!look && isPassage(node, view.showFolders)) continue;
+      if (past.current?.past.nodes[index]?.alpha === 0) continue;
       const distance =
         Math.hypot((node.x - camera.x) * camera.scale - x, (node.y - camera.y) * camera.scale - y) -
         (look ? look.sizeOf(node) * camera.scale : nodeSize(node, camera.scale));
@@ -713,57 +829,11 @@ export function GraphCanvas(props: {
     const { scale } = current.camera;
     setCamera({ x: current.camera.x - x / scale, y: current.camera.y - y / scale, scale });
   };
-  const onClick = (event: { clientX: number; clientY: number; detail: number }) => {
-    if (dragged.current) return;
-    // Des clics qui s'enchaînent se comptent 1, 2, 3, 4 : chaque nombre pair finit un double-clic.
-    if (event.detail % 2 === 0) {
-      const last = click.current;
-      click.current = null;
-      clearTimeout(last?.timer);
-      if (last?.node.kind === "folder") {
-        // Le nœud quitte le curseur : il n'est plus survolé.
-        setHovered(null);
-        props.onCenter(last.node.path);
-      } else if (last?.node.kind === "file" && graphOpensOutside(last.node.name))
-        props.onOpenOutside(last.node.path);
-      return;
-    }
-    const node = nodeAt(event);
-    click.current = null;
-    if (!node) {
-      props.onSelect(null);
-    } else if (node.kind === "more") {
-      expandGraphFolder(pane, node.parent!, selected);
-    } else {
-      const hasDoubleClick =
-        node.kind === "folder" || (node.kind === "file" && graphOpensOutside(node.name));
-      const timer = setTimeout(() => props.onSelect(node), hasDoubleClick ? DOUBLE_CLICK_MS : 0);
-      click.current = { node, timer };
-    }
-  };
-  const onContextMenu = (event: MouseEvent) => {
-    event.preventDefault();
-    const node = nodeAt(event);
-    if (!node || node.kind === "more") return;
-    // La lettre du raccourci vient d'A26 : la première du libellé.
-    void readLocalApi()
-      ?.contextMenu.show(
-        [{ id: "add-to-chat", label: "Add to chat" }],
-        { x: event.clientX, y: event.clientY },
-        contextMenuSourceOf(event),
-      )
-      .then((clicked) => {
-        if (clicked !== null) props.onAddToChat(node);
-      });
-  };
+  const { onClick, onContextMenu } = useNodeClicks(props, nodeAt, () => setHovered(null));
 
   return (
     <div ref={measure} className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
-      <div ref={colorsRef} hidden>
-        {Object.entries(COLOR_CLASSES).map(([name, className]) => (
-          <span key={name} className={className} />
-        ))}
-      </div>
+      <ColorSwatches ref={colorsRef} />
       <canvas
         ref={canvasRef}
         role="img"
@@ -785,25 +855,12 @@ export function GraphCanvas(props: {
           drag.current = null;
         }}
         onPointerLeave={() => setHovered(null)}
-        onClick={onClick}
+        onClick={(event) => {
+          if (!dragged.current) onClick(event);
+        }}
         onContextMenu={onContextMenu}
       />
-      {focus ? (
-        <div className="pointer-events-none absolute bottom-15 left-2 max-w-[calc(100%-1rem)] truncate @5xl:bottom-2 @5xl:max-w-[calc(50%-9rem)] rounded-md border border-border/60 bg-popover px-2 py-1 text-xs text-popover-foreground">
-          {(focus.kind === "notion" ? "" : focus.path) || focus.name}
-          <span className="text-muted-foreground">
-            {focus.kind === "folder" || focus.kind === "more"
-              ? ` · ${focus.count.toLocaleString("en-US")} files`
-              : null}
-            {sides.length > 0
-              ? [
-                  view.direction === "backlinks" ? "" : ` · ${count("link")} links`,
-                  view.direction === "links" ? "" : ` · ${count("backlink")} backlinks`,
-                ].join("")
-              : null}
-          </span>
-        </div>
-      ) : null}
+      {focus ? <NodeHint node={focus} sides={sides} direction={view.direction} /> : null}
     </div>
   );
 }

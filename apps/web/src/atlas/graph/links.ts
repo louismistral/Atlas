@@ -12,6 +12,8 @@ export interface GraphData extends Omit<GraphScan, "tree"> {
   readonly files: ReadonlyMap<string, GraphFile>;
   /** Ceux du mode Links : les markdown et les fichiers cités, même hors du dossier. */
   readonly linked: ReadonlyMap<string, GraphFile>;
+  /** Lu avec la naissance de chaque fichier. */
+  readonly isDated: boolean;
 }
 
 const NOTION = "notion:";
@@ -32,7 +34,7 @@ export function readScan(scan: GraphScan, folder: string): GraphData {
     const file = files.get(path) ?? sortFolder(["", [], [nameOf(path)]], folderOf(path))[2][0];
     if (file) linked.set(path, file);
   }
-  return { ...scan, tree, files, linked };
+  return { ...scan, tree, files, linked, isDated: scan.tree[3] !== undefined };
 }
 
 /** Un trait par paire de points ; `both` quand chacun cite l'autre. */
@@ -120,6 +122,7 @@ export function linkGraph(data: GraphData, view: LinkFilters, extra: string | nu
   for (const path of paths) sameName.set(nameOf(path), (sameName.get(nameOf(path)) ?? 0) + 1);
   const nodes = paths.map((path, index): GraphNode => {
     const page = notion[path];
+    const file = data.linked.get(path) ?? data.files.get(path);
     const folder = nameOf(folderOf(path));
     // Sans dossiers autour, dix `TASKS.md` se ressemblent : le nom du dossier les distingue.
     const name =
@@ -132,7 +135,7 @@ export function linkGraph(data: GraphData, view: LinkFilters, extra: string | nu
       name: page ? page.title || "Notion page" : name,
       level: index === main ? 0 : 1,
       parent: null,
-      family: (data.linked.get(path) ?? data.files.get(path))?.family ?? null,
+      family: file?.family ?? null,
       open: false,
       count: 1,
       angle: 0,
@@ -140,6 +143,7 @@ export function linkGraph(data: GraphData, view: LinkFilters, extra: string | nu
       x: 0,
       y: 0,
       degree: degrees[index]!,
+      ...(file && { born: file.born }),
       ...(page && { url: page.url }),
     };
   });

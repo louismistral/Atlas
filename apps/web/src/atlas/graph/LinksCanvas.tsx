@@ -91,14 +91,17 @@ function usePlacedGraph(pane: GraphPane, data: GraphData, selected: string | nul
 export function LinksCanvas({
   data,
   ...props
-}: { readonly data: GraphData } & Omit<ComponentProps<typeof GraphCanvas>, "nodes" | "edges">) {
+}: { readonly data: GraphData } & Omit<
+  ComponentProps<typeof GraphCanvas>,
+  "data" | "nodes" | "edges"
+>) {
   const { direction } = useGraphView(props.pane);
   const placed = usePlacedGraph(props.pane, data, props.selected);
   const edges = placed ? joinEdges(followLinks(placed.links, placed.main, direction)) : [];
   if (placed === null) return null;
   return (
     <>
-      <GraphCanvas {...props} nodes={placed.nodes} edges={edges} />
+      <GraphCanvas {...props} data={data} nodes={placed.nodes} edges={edges} />
       {placed.nodes.length === 0 ? (
         <NothingHere>No file here for these filters.</NothingHere>
       ) : null}

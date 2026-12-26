@@ -80,6 +80,22 @@ it("s'arrête à la limite et le dit", async () => {
   expect(scan.tree[2]).toEqual(["1.md"]);
 });
 
+it("donne à la demande la naissance de chaque fichier, la plus ancienne de ses deux dates", async () => {
+  await using folder = await folderWith(["nouveau.md", "a/copié.md", "a/archive.txt"]);
+  const at = (date: string) => Date.parse(date) / 1000;
+  const date = (name: string, day: string) =>
+    NodeFSP.utimes(NodePath.join(folder.root, name), at(day), at(day));
+  await date("a/copié.md", "2024-05-06T10:00Z");
+  await date("a/archive.txt", "1980-01-01T00:00Z");
+  const { birthtimeMs } = await NodeFSP.stat(folder.root);
+  const before = Math.floor(birthtimeMs / 60_000);
+  const { tree } = await scanFolder(folder.root, undefined, true);
+  const [, [[, , names, born]]] = tree as unknown as [string, [[string, [], string[], number[]]]];
+  expect(tree[3]![0]).toBeGreaterThanOrEqual(before);
+  expect(born[names.indexOf("copié.md")]).toBe(at("2024-05-06T10:00Z") / 60);
+  expect(born[names.indexOf("archive.txt")]).toBeGreaterThanOrEqual(before);
+});
+
 it("échoue quand le dossier n'existe pas, au lieu de montrer un graphe vide", async () => {
   await using folder = await folderWith([]);
   await expect(scanFolder(NodePath.join(folder.root, "absent"))).rejects.toThrow();

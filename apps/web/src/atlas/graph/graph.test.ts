@@ -38,8 +38,15 @@ import { placeConstellation } from "./looks/constellation";
 import { placeCrown } from "./looks/crown";
 import { placeLinkCircle } from "./looks/linkCircle";
 import { branchesOf } from "./looks/look";
+import { placeGalaxy } from "./looks/galaxy";
+import { placeNerves, readModel } from "./looks/nerves";
 import { placeOrbits } from "./looks/orbits";
+import { placeShells } from "./looks/shells";
+import { type SpaceLook, STROKE } from "./looks/space";
+import { placeWeb } from "./looks/web";
+import { placeWheel } from "./looks/wheel";
 import { createSimulation } from "./simulation";
+import { birthsOf, createPast, firstCited, readDays } from "./time";
 import { type Trail, visit } from "./trail";
 
 const names = (count: number, extension: string) =>
@@ -664,6 +671,82 @@ it("chaque style place tous les fichiers montrés, un parent avant ses enfants",
   const small = branchesOf(data.tree, all, 1, 1);
   expect(small.folders.map(({ name, files }) => [name, files.length])).toEqual([["docs", 3]]);
   expect(small.files.map(({ path }) => path)).toContain("photos/a.png");
+});
+
+/** `SCANNED`, chaque fichier né un jour après le précédent ; `b.md` n'a pas de date. */
+const DATED = readScan(
+  {
+    ...EMPTY_SCAN,
+    tree: [
+      "Projet",
+      [
+        [
+          "docs",
+          [["deep", [], ["règle.md", "x.py"], [20_001, 20_002].map((day) => day * 1440)]],
+          ["b.md"],
+          [0],
+        ],
+      ],
+      ["CLAUDE.md", "poster.psd"],
+      [20_003, 20_004].map((day) => day * 1440),
+    ],
+    links: { links: [["CLAUDE.md", "docs/b.md"]], notion: {}, broken: 0 },
+  },
+  "C:/Projet",
+);
+
+it("les styles de l'espace placent tous les fichiers, dossier par dossier, autour du même centre", () => {
+  const bytes = NodeFS.readFileSync(new URL("./looks/nerves.bin", import.meta.url));
+  const model = readModel(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length));
+  const all = view({ families: ["notes", "code", "design"] });
+  const paths = [...DATED.files.keys()].toSorted();
+  const looks: Record<string, (over: GraphFilters) => SpaceLook> = {
+    shells: (over) => placeShells(DATED, over),
+    galaxy: (over) => placeGalaxy(DATED, over),
+    wheel: (over) => placeWheel(DATED, over),
+    web: (over) => placeWeb(DATED, over),
+    nerves: (over) => placeNerves(model, DATED, over),
+  };
+  for (const [name, place] of Object.entries(looks)) {
+    const { points, spots, strokes, plots, names } = place(all);
+    expect(points.map(({ path }) => path).toSorted(), name).toEqual(paths);
+    expect([...spots, ...strokes].every(Number.isFinite), name).toBe(true);
+    expect(strokes.length % STROKE).toBe(0);
+    const { from, count } = plots.get("docs")!;
+    expect(points.slice(from, from + count).every(({ path }) => path.startsWith("docs/"))).toBe(
+      true,
+    );
+    // Un double-clic sur le centre remonte : son nom est toujours là, même sans aucun fichier.
+    const centers = [names, place(view({ families: [] })).names].map((shown) =>
+      shown.some(({ node }) => node?.level === 0),
+    );
+    expect(centers, name).toEqual([true, true]);
+  }
+});
+
+it("à une date passée, un fichier attend dans son dossier, et un dossier attend son premier fichier", () => {
+  const all = view({ families: ["notes", "code", "design"], depth: 99 });
+  const nodes = buildGraph(DATED.tree, all);
+  const past = createPast(nodes, birthsOf(nodes, [], DATED.files, all));
+  const shownAt = (day: number, time: number) => {
+    past.goTo(day, time);
+    return past.nodes.flatMap(({ name, count, alpha }) => (alpha === 1 ? `${name} ${count}` : []));
+  };
+  // Sans date connue, un fichier est toujours là.
+  expect(shownAt(20_000, 1)).toEqual(["Projet 1", "docs 1", "b.md 1"]);
+  expect(past.goTo(20_001.5, 1000)).toHaveLength(1);
+  for (let time = 1064; past.isMoving(); time += 64) past.goTo(20_001.5, time);
+  expect(shownAt(20_001.5, 9000)).toEqual(["Projet 2", "docs 2", "deep 1", "règle.md 1", "b.md 1"]);
+  // Lié à un fichier daté, il arrive avec lui.
+  const [linked, unknown] = ["CLAUDE.md", "b.md"].map((name) =>
+    nodes.findIndex((node) => node.name === name),
+  );
+  const cited = firstCited(nodes, [{ from: linked!, to: unknown!, both: false }]);
+  expect([...cited]).toEqual([[unknown, nodes[linked!]!.born]]);
+  expect(readDays([0, 20_001, 20_001.5, 20_004], 20_004.2)).toEqual({
+    from: 19_997,
+    counts: [0, 0, 0, 0, 2, 0, 0, 1],
+  });
 });
 
 it("le graphe est branché", () => {

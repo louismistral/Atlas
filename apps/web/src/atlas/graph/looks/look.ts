@@ -2,7 +2,7 @@
 // mouvement d'un dossier à l'autre) vient de `GraphCanvas`.
 import type { GraphFile, SortedFolder } from "../families";
 import { familyRank, type FileFilters, type GraphNode, isShown } from "../graph";
-import type { Colors } from "../GraphCanvas";
+import type { Colors } from "../colors";
 import type { GraphData } from "../links";
 import { createTaken, textWidth } from "../names";
 import type { GraphEdge } from "../simulation";
@@ -25,6 +25,9 @@ export interface LookFrame {
   readonly isOn: (index: number) => boolean;
   /** Le nœud mis en avant, ou un de ses dossiers. */
   readonly isTrail: (index: number) => boolean;
+  /** La couleur d'un fichier : son type, ou son âge. */
+  readonly fileColor: (node: GraphNode) => string;
+  readonly isByAge: boolean;
 }
 export interface GraphLook {
   /** Un parent vient toujours avant ses enfants. */
@@ -131,10 +134,15 @@ export const fileNode = (
   level: parent.level + 1,
   parent,
   family: file.family,
+  born: file.born,
   open: false,
   count: 1,
   ...placed(x, y),
 });
+
+/** Pour un style en noir et blanc : les notes restent claires, sauf par âge. */
+export const inkOf = ({ colors, fileColor, isByAge }: LookFrame, node: GraphNode) =>
+  !isByAge && node.family === "notes" ? colors.foreground : fileColor(node);
 
 export function disc(context: CanvasRenderingContext2D, [x, y]: Spot, radius: number) {
   context.beginPath();

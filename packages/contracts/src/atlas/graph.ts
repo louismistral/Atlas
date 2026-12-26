@@ -4,6 +4,8 @@ export type GraphFolder = readonly [
   name: string,
   folders: ReadonlyArray<GraphFolder>,
   files: ReadonlyArray<string>,
+  /** À la demande : la naissance de chaque fichier, en minutes depuis 1970 ; 0, inconnue. */
+  born?: ReadonlyArray<number>,
 ];
 /** Ce que les markdown d'un dossier citent. */
 export interface GraphLinks {

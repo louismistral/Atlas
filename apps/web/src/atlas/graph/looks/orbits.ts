@@ -12,6 +12,7 @@ import {
   fileNode,
   folderLabel,
   folderNode,
+  inkOf,
   line,
   type PlaceLook,
   screenOf,
@@ -138,7 +139,7 @@ export const placeOrbits: PlaceLook = (data, view) => {
           )
         )
           return;
-        const isRed = isFile && instructions.has(node.path);
+        const isRed = isFile && !frame.isByAge && instructions.has(node.path);
         context.strokeStyle = isRed ? colors.accent : lit ? colors.foreground : colors.muted;
         context.lineWidth = (lit || isRed ? 1.4 : 0.8) * thin;
         context.globalAlpha =
@@ -154,16 +155,14 @@ export const placeOrbits: PlaceLook = (data, view) => {
           !isOnScreen(node.x - room, node.y - room, node.x + room, node.y + room)
         )
           return;
-        const isRed = instructions.has(node.path);
-        const isHollow = !isRed && node.family === "notes" && index !== focus;
+        const isRed = !frame.isByAge && instructions.has(node.path);
+        const isHollow = !isRed && !frame.isByAge && node.family === "notes" && index !== focus;
         disc(context, [node.x, node.y], sizeOf(node));
         context.fillStyle = isRed
           ? colors.accent
           : isHollow
             ? colors.background
-            : node.family === "notes"
-              ? colors.foreground
-              : colors[node.family ?? "other"];
+            : inkOf(frame, node);
         context.globalAlpha = isHollow ? (node.alpha ?? 1) : alphaOf(index, 0.25);
         context.fill();
         if (!isHollow) return;

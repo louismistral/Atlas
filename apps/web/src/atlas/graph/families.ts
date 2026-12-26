@@ -2,6 +2,8 @@
 // division. Seuls le nom et l'emplacement comptent : aucun fichier n'est ouvert.
 import { graphExtension, type GraphFolder } from "@t3tools/contracts";
 
+import { localDay } from "../globe/orders";
+
 export type GraphFamily =
   | "notes"
   | "documents"
@@ -100,6 +102,8 @@ export interface GraphFile {
   /** Null : cette famille n'a pas de divisions. */
   readonly division: GraphDivision | null;
   readonly place: GraphPlace | null;
+  /** Sa naissance, en jours locaux ; 0, inconnue. */
+  readonly born: number;
 }
 export type SortedFolder = readonly [
   name: string,
@@ -141,7 +145,7 @@ export function sortFolder(
   const above = path.toLowerCase().split(/[\\/]/);
   const isRepo = new Set(repos);
   const sort = (
-    [name, folders, files]: GraphFolder,
+    [name, folders, files, born]: GraphFolder,
     prefix: string,
     parentMemory: boolean,
     parentSkill: boolean,
@@ -158,11 +162,19 @@ export function sortFolder(
         const own = TEMP.test(child[0]) ? "temp" : isRepo.has(inside) ? "repos" : null;
         return sort(child, `${inside}/`, inMemory, inSkill, place ?? own);
       }),
-      files.map((file) => {
+      files.map((file, index) => {
         const extension = graphExtension(file);
         const family = familyOf(file, extension);
         const division = divisionOf(file, family, inMemory, inSkill);
-        return { name: file, extension, family, division, place };
+        const minutes = born?.[index] ?? 0;
+        return {
+          name: file,
+          extension,
+          family,
+          division,
+          place,
+          born: minutes === 0 ? 0 : localDay(minutes * 60_000),
+        };
       }),
     ];
   };

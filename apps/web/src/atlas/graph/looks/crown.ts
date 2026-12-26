@@ -117,7 +117,7 @@ export const placeCrown: PlaceLook = (data, view) => {
         if (x < -9 || y < -9 || x > width + 9 || y > height + 9) return;
         const [cos, sin] = at(base.a, node.angle);
         context.setTransform(cos, sin, -sin, cos, x, y);
-        context.fillStyle = colors[node.family ?? "other"];
+        context.fillStyle = frame.fileColor(node);
         context.globalAlpha = (isOn(index) ? 1 : 0.16) * (node.alpha ?? 1);
         context.fillRect(-side / 2, -side / 2, side, side);
       });
@@ -138,7 +138,7 @@ export const placeCrown: PlaceLook = (data, view) => {
         text,
         font: `${bold ? 600 : 400} 10px ${fontFamily}`,
         color: bold ? colors.foreground : colors.muted,
-        alpha: (isOn(index) ? 1 : 0.25) * part,
+        alpha: (isOn(index) ? 1 : 0.25) * part * (frame.nodes[index]!.alpha ?? 1),
         radius: end,
         angle,
       }));

@@ -44,6 +44,8 @@ export interface GraphFilters extends FileFilters {
   readonly direction: "links" | "backlinks" | "both";
   readonly notion: boolean;
   readonly forces: GraphForces;
+  /** Ce que dit la couleur d'un fichier. */
+  readonly color: "type" | "age";
 }
 export const DEFAULT_GRAPH_FILTERS: GraphFilters = {
   families: ["notes"],
@@ -60,6 +62,7 @@ export const DEFAULT_GRAPH_FILTERS: GraphFilters = {
   direction: "both",
   notion: true,
   forces: { center: 1, repel: 20, link: 1, distance: 30 },
+  color: "type",
 };
 /** `max` : le bout du curseur ; celui de `depth` est `deepestLevel`. `none` : la valeur qui enlève la limite. */
 export const GRAPH_LIMITS = {
@@ -87,6 +90,8 @@ export interface GraphNode {
   readonly y: number;
   /** Placé par les liens : combien il en a. */
   readonly degree?: number;
+  /** Fichier : sa naissance, comme dans `GraphFile`. */
+  readonly born?: number;
   /** Page Notion. */
   readonly url?: string;
   /** Pendant un mouvement : son opacité, et s'il s'en va. */
@@ -301,13 +306,14 @@ export function buildGraph(
           family: null,
           count: bundled,
         });
-      for (const { name, family } of apart)
+      for (const { name, family, born } of apart)
         children.push({
           ...leaf,
           kind: "file",
           path: prefix + name,
           name,
           family,
+          born,
           count: 1,
         });
     }

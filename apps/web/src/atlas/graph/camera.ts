@@ -6,6 +6,9 @@ export interface GraphCamera {
   readonly x: number;
   readonly y: number;
   readonly scale: number;
+  /** Un graphe dans l'espace : d'où on le regarde, en radians. */
+  readonly yaw?: number;
+  readonly pitch?: number;
 }
 interface Size {
   readonly width: number;

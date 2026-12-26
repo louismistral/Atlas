@@ -35,8 +35,8 @@ const folderParam = Effect.fnUntraced(function* (name: string) {
 });
 const absolutePathParam = folderParam("path");
 
-const scanJson = (path: string) =>
-  scanFolder(path)
+const scanJson = (path: string, isDated: boolean) =>
+  scanFolder(path, undefined, isDated)
     .then(async (scan) => {
       const links = await readLinks(path, scan.tree);
       return JSON.stringify({ ...scan, links } satisfies GraphScan);
@@ -51,7 +51,8 @@ const scanRoute = HttpRouter.add(
     const path = yield* absolutePathParam;
     if (path === null) return HttpServerResponse.empty({ status: 400 });
     const known = yield* searchParam("known");
-    const body = yield* Effect.promise(() => scanJson(path));
+    const dated = yield* searchParam("dated");
+    const body = yield* Effect.promise(() => scanJson(path, dated !== ""));
     if (body === null) return HttpServerResponse.empty({ status: 404 });
     // Le graphe donne la version qu'il montre : rien n'a changé, rien à renvoyer.
     const etag = `"${NodeCrypto.hash("sha1", body)}"`;

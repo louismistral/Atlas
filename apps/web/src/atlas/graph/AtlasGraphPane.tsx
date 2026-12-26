@@ -68,6 +68,7 @@ import {
   pathInside,
   topFolder,
 } from "./graph";
+import { AgeScale } from "./colors";
 import { FoldersCanvas } from "./FoldersCanvas";
 import { GraphFolders } from "./GraphFolders";
 import { GraphIsland } from "./GraphIsland";
@@ -86,9 +87,12 @@ import {
   useGraphStore,
   useGraphTrail,
   useGraphView,
+  usesDates,
   visitInGraphPanel,
 } from "./graphStore";
 import { LinksCanvas } from "./LinksCanvas";
+import { useGraphTimes } from "./time";
+import { TimeRuler } from "./TimeRuler";
 
 const LookCanvas = lazy(() => import("./looks/LookCanvas"));
 
@@ -97,6 +101,8 @@ const NO_MUTATION = Atom.make<string | null>(null);
 /** À part : le compilateur de React garde la liste d'un rendu à l'autre, et le graphe ne se refait pas. */
 const useProjectRoots = () => useProjects().map((project) => project.workspaceRoot);
 const nothing = () => undefined;
+/** Au-delà, un grand dossier s'ouvre sur son attente. */
+const LONGEST_WAIT_MS = 600;
 
 /** Un graphe dans une zone de la fenêtre : mêmes boutons et même panneau latéral qu'une session. */
 export default function AtlasGraphPane(
@@ -318,6 +324,12 @@ function GraphOfFolder(props: {
   const { scan, failed } = useGraphRead(root);
   const actions = use(PaneActionsContext);
   const navigate = useNavigate();
+  const isTimed = useGraphTimes((times) => times[id] !== undefined);
+  const lacksDates = scan?.isDated === false && (isTimed || usesDates(view));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- relit le dossier avec l'âge des fichiers, quand le graphe commence à s'en servir
+  useEffect(() => {
+    if (lacksDates) void loadGraph(root);
+  }, [lacksDates, root]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- à l'ouverture, le graphe prend sa propre vue au lieu de suivre un autre graphe du même dossier
   useEffect(() => updateGraphView({ id, folder: root }), [id, root]);
 
@@ -334,7 +346,12 @@ function GraphOfFolder(props: {
     }
     openInGraphPanel(panelRef, pane, fullPath(root, node.path));
   };
-  const goTo = (folder: string) => void navigate({ to: "/graph", search: { folder } });
+  // Le graphe reste à l'écran pendant la lecture, puis ses fichiers glissent vers l'autre dossier.
+  const goTo = (folder: string) =>
+    void Promise.race([
+      useGraphStore.getState().reads[folder]?.scan ? null : loadGraph(folder),
+      new Promise((resolve) => setTimeout(resolve, LONGEST_WAIT_MS)),
+    ]).then(() => navigate({ to: "/graph", search: { folder } }));
   const center = (path: string) => {
     const folder = path ? childFolder(root, path) : up;
     if (folder !== null) goTo(folder);
@@ -375,18 +392,22 @@ function GraphOfFolder(props: {
     );
 
   return (
-    <div className="@container relative flex min-h-0 min-w-0 flex-1">
-      {view.look ? (
-        <Suspense>
-          <LookCanvas id={view.look} data={scan} {...canvas} />
-        </Suspense>
-      ) : view.mode === "links" ? (
-        <LinksCanvas key={root} data={scan} {...canvas} />
-      ) : (
-        <FoldersCanvas data={scan} {...canvas} />
-      )}
-      <GraphFolders top={top} center={root} onOpen={goTo} />
-      <GraphIsland pane={pane} scan={scan} failed={failed} />
+    <div className="@container flex min-h-0 min-w-0 flex-1 flex-col">
+      <TimeRuler pane={pane} data={scan} />
+      <div className="relative flex min-h-0 min-w-0 flex-1">
+        {view.look ? (
+          <Suspense>
+            <LookCanvas id={view.look} data={scan} {...canvas} />
+          </Suspense>
+        ) : view.mode === "links" ? (
+          <LinksCanvas key={root} data={scan} {...canvas} />
+        ) : (
+          <FoldersCanvas data={scan} {...canvas} />
+        )}
+        <GraphFolders top={top} center={root} onOpen={goTo} />
+        {view.color === "age" ? <AgeScale /> : null}
+        <GraphIsland pane={pane} scan={scan} failed={failed} />
+      </div>
     </div>
   );
 }
