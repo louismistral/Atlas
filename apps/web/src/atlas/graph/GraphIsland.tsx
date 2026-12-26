@@ -444,8 +444,8 @@ function FilterMenu({ pane, scan, menu }: MenuProps) {
 }
 
 /** Nom, curseur, valeur, interrupteur : les colonnes restent alignées d'une ligne à l'autre. */
-const SETTING = "grid h-7 items-center gap-2 text-xs";
-const SettingValue = ({ children }: { readonly children: ReactNode }) => (
+export const SETTING = "grid h-7 items-center gap-2 text-xs";
+export const SettingValue = ({ children }: { readonly children: ReactNode }) => (
   <span className="text-end text-muted-foreground tabular-nums">{children}</span>
 );
 

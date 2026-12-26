@@ -14,6 +14,9 @@ export const useGlobeOptions = create<GlobeOptions>()(
       measure: "revenue",
       isTotal: true,
       isSpinning: true,
+      isFading: true,
+      fadeDays: 30,
+      barHeight: 5,
     }),
     {
       name: "atlas:globe",

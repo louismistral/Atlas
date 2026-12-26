@@ -38,7 +38,12 @@ export interface Placed {
   readonly value: number;
   readonly region: number;
   readonly p: Vec;
+  /** Sa page, dans le compte de la boutique ; null si elle n'est pas sur Etsy. */
+  readonly url: string | null;
 }
+/** Un numéro de commande d'Etsy n'a que des chiffres. */
+const pageOf = (id: string) =>
+  /^\d+$/.test(id) ? `https://www.etsy.com/your/orders/sold?order_id=${id}` : null;
 /** Les commandes posées, de la plus ancienne à la plus récente. `known` garde les places déjà cherchées. */
 export const placeOrders = (
   world: World,
@@ -52,7 +57,8 @@ export const placeOrders = (
         const { shop, value } = order;
         const found = placeOrder(world, order);
         const key = `${shop} ${order.id}`;
-        known.set(id, found && { key, shop, value, day: localDay(order.at * 1000), ...found });
+        const placed = { key, shop, value, day: localDay(order.at * 1000), url: pageOf(order.id) };
+        known.set(id, found && { ...placed, ...found });
       }
       return known.get(id) ?? [];
     })
@@ -101,12 +107,14 @@ export function readSeries(
   return { from, values, high: Math.max(1, ...values), low: Math.min(0, ...values) };
 }
 
-/** Combien de jours un trait met à redescendre. */
-const LIFE = 30;
-/** Ce qu'il reste d'une commande dans la hauteur de son trait : 1 à son arrivée, 0 après trente jours. */
-export const remaining = (age: number) => (age < 0 || age >= LIFE ? 0 : (1 - age / LIFE) ** 1.5);
-/** 1 : rouge, le jour même ; 0 : rose. */
-export const freshness = (age: number) => Math.max(0, Math.min(1, 1 - (age - 1) / (LIFE * 0.55)));
+/** Durées proposées pour qu'une barre redescende, en jours. */
+export const FADES = [1, 3, 7, 14, 30, 60, 90, 180, 365] as const;
+/** Ce qu'il reste d'une commande dans la hauteur de sa barre : 1 à son arrivée, 0 après `life` jours. */
+export const remaining = (age: number, life: number) =>
+  age < 0 || age >= life ? 0 : (1 - age / life) ** 1.5;
+/** 1 : rouge, le jour même ; 0 : rose. Une barre qui ne redescend pas rosit en un mois. */
+export const freshness = (age: number, life: number) =>
+  Math.max(0, Math.min(1, 1 - (age - 1) / ((life === Infinity ? 30 : life) * 0.55)));
 
 /** Des commandes assez proches pour partager un trait, à la place de la première. */
 export interface Cluster {
@@ -124,14 +132,14 @@ export function clusterOrders(orders: ReadonlyArray<Placed>, reachKm: number) {
   return clusters satisfies ReadonlyArray<Cluster>;
 }
 /** Le plus haut qu'un trait ait jamais été : les hauteurs s'y comparent, donc ne bougent pas toutes seules. */
-export function highest(clusters: ReadonlyArray<Cluster>) {
+export function highest(clusters: ReadonlyArray<Cluster>, life: number) {
   let best = 3;
   for (const { orders } of clusters) {
     let first = 0;
     for (const [index, { day }] of orders.entries()) {
-      while (day - orders[first]!.day >= LIFE) first += 1;
+      while (day - orders[first]!.day >= life) first += 1;
       let sum = 0;
-      for (let at = first; at <= index; at += 1) sum += remaining(day - orders[at]!.day);
+      for (let at = first; at <= index; at += 1) sum += remaining(day - orders[at]!.day, life);
       best = Math.max(best, sum);
     }
   }

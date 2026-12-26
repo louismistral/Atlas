@@ -1,7 +1,7 @@
 // [Atlas] A36 : la zone du globe des commandes. Le moteur (`engine.ts`) dessine et suit les gestes ; ici, l'en-tête,
 // les textes et les boutons.
 import type { GlobeData } from "@t3tools/contracts";
-import { GlobeIcon } from "lucide-react";
+import { ExternalLinkIcon, GlobeIcon } from "lucide-react";
 import {
   type CSSProperties,
   type Dispatch,
@@ -16,12 +16,14 @@ import { useStore } from "zustand";
 
 import { Button } from "../../components/ui/button";
 import { Spinner } from "../../components/ui/spinner";
+import { toastManager } from "../../components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "../../components/ui/toggle-group";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../../components/WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
 import { isElectron } from "../../env";
 import { useTheme } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
+import { readLocalApi } from "../../localApi";
 import { AtlasPaneButtons, InTopBar } from "../panes/paneActions";
 import { createEngine, FULL_DATE, type GlobeEngine } from "./engine";
 import { GlobeIsland } from "./GlobeIsland";
@@ -122,6 +124,12 @@ function LoadedGlobe(props: {
 
 const RULER_FADE = "linear-gradient(90deg, transparent, black 28% 72%, transparent)";
 
+/** La page d'une commande, dans le navigateur, où la boutique est connectée. */
+const openOrder = (url: string) =>
+  void readLocalApi()
+    ?.shell.openExternal(url)
+    .catch(() => toastManager.add({ type: "error", title: "Unable to open the order" }));
+
 function Globe(props: {
   readonly world: World;
   readonly data: GlobeData;
@@ -141,6 +149,7 @@ function Globe(props: {
       world,
       { box: box.current!, stage: stage.current!, ruler: ruler.current!, news: news.current! },
       () => restart((count) => count + 1),
+      openOrder,
     );
     setEngine(made);
     return () => made?.dispose();
@@ -317,7 +326,7 @@ function News({ engine }: WithEngine) {
 function Hint({ engine }: WithEngine) {
   const hint = useStore(engine.view, (view) => view.hint);
   if (hint === null) return null;
-  const { title, lines, x, y, isLeft, isAbove } = hint;
+  const { title, lines, action, x, y, isLeft, isAbove } = hint;
   const along = isLeft ? `calc(${x - 14}px - 100%)` : `${x + 14}px`;
   const down = isAbove ? `calc(${y - 12}px - 100%)` : `${y + 16}px`;
   return (
@@ -331,6 +340,12 @@ function Hint({ engine }: WithEngine) {
           {line}
         </span>
       ))}
+      {action === null ? null : (
+        <span className="mt-1 flex items-center gap-1 font-medium">
+          <ExternalLinkIcon className="size-3" />
+          {action}
+        </span>
+      )}
     </div>
   );
 }

@@ -18,7 +18,7 @@ import {
   wayTo,
   zoomOf,
 } from "./camera";
-import { cellOf, EDGE, FINENESS } from "./cells";
+import { type Cell, cellOf, EDGE, FINENESS, putCell } from "./cells";
 import { arrive, ARRIVE_MS, coast, follow, strike, STRIKE_MS, turn } from "./motion";
 import {
   type Cluster,
@@ -26,6 +26,7 @@ import {
   type DayTotals,
   formatDay,
   formatMeasure,
+  formatMoney,
   freshness,
   highest,
   localDay,
@@ -39,7 +40,7 @@ import {
   strength,
   sumsAt,
 } from "./orders";
-import { createPainter, RED, type Rgb } from "./painter";
+import { createPainter, EMPTY, RED, type Rgb } from "./painter";
 import { DAY_PX, drawRuler, RULER_HEIGHT } from "./ruler";
 import {
   cross,
@@ -59,10 +60,18 @@ export interface GlobeOptions {
   readonly measure: Measure;
   readonly isTotal: boolean;
   readonly isSpinning: boolean;
+  /** Les barres redescendent en `fadeDays` jours ; sinon elles restent, et celles d'un même lieu s'additionnent. */
+  readonly isFading: boolean;
+  readonly fadeDays: number;
+  /** La hauteur d'une commande quand les barres restent, de 1 à `HIGHEST_BAR`. */
+  readonly barHeight: number;
 }
+export const HIGHEST_BAR = 20;
 export interface GlobeHint {
   readonly title: string;
   readonly lines: ReadonlyArray<string>;
+  /** Ce qu'un clic fera. */
+  readonly action: string | null;
   readonly x: number;
   readonly y: number;
   readonly isLeft: boolean;
@@ -114,6 +123,12 @@ const SPIN_FRAME_MS = 44;
 const PLAY_DAYS_PER_S = 8;
 const REGROUP_MS = 260;
 const GROUP_KM = 200;
+/** Une case se montre toute seule à partir de cette largeur, en pixels. */
+const CELL_PX = 40;
+/** Une unité de `barHeight`, en rayons de la Terre. */
+const BAR_UNIT = 0.003;
+/** Un appui qui bouge moins est un clic. */
+const CLICK_PX = 4;
 /** L'onde rouge met ce temps à atteindre l'autre bout du globe, puis tout s'éteint ensemble. */
 const WAVE_MS = 1500;
 const WAVE_FADE_MS = 1300;
@@ -155,6 +170,12 @@ interface Spike extends Cluster {
   /** Les commandes déjà passées à la date affichée. */
   count: number;
 }
+/** La commande visée par le curseur, et sa part de la barre : de 0, au sol, à 1. */
+interface Aim {
+  readonly order: Placed;
+  readonly from: number;
+  readonly to: number;
+}
 
 export type GlobeEngine = NonNullable<ReturnType<typeof createEngine>>;
 
@@ -170,6 +191,7 @@ export function createEngine(
     readonly news: HTMLElement;
   },
   onRestored: () => void,
+  onOpen: (url: string) => void,
 ) {
   const { box, stage, ruler, news } = elements;
   const canvas = document.createElement("canvas");
@@ -235,7 +257,8 @@ export function createEngine(
     | { kind: "coast"; speed: number; since: number; from: number }
     | { kind: "turn"; from: number; to: number; since: number }
     | null = null;
-  let held: { x: number; y: number; trail: Trail[] } | null = null;
+  let held: { x: number; y: number; moved: number; trail: Trail[] } | null = null;
+  let aim: Aim | null = null;
   let grip: { x: number; day: number; isMoving: boolean; trail: Trail[] } | null = null;
   /** Le curseur, quand il est sur le globe. */
   let pointer: { readonly x: number; readonly y: number } | null = null;
@@ -279,7 +302,15 @@ export function createEngine(
     ruler.ariaValueNow = String(next.day);
     ruler.ariaValueText = formatDay(day, FULL_DATE);
   };
+  /** Le curseur vise une commande qu'un clic ouvrirait, ou plus aucune. */
+  const setAim = (next: Aim | null) => {
+    if (next?.order === aim?.order) return;
+    aim = next;
+    if (held === null) canvas.style.cursor = aim === null ? "" : "pointer";
+    wake();
+  };
   const clearHint = () => {
+    setAim(null);
     const { hint, share } = view.getState();
     if (hint !== null || share !== null) view.setState({ hint: null, share: null });
   };
@@ -288,12 +319,11 @@ export function createEngine(
     lines: ReadonlyArray<string>,
     x: number,
     y: number,
-    share: number | null = null,
-  ) =>
-    view.setState({
-      share,
-      hint: { title, lines, x, y, isLeft: x > size.width / 2, isAbove: y > size.height * 0.7 },
-    });
+    { share = null, action = null }: { share?: number | null; action?: string | null } = {},
+  ) => {
+    const [isLeft, isAbove] = [x > size.width / 2, y > size.height * 0.7];
+    view.setState({ share, hint: { title, lines, action, x, y, isLeft, isAbove } });
+  };
 
   const wake = () => {
     if (frame === 0) frame = requestAnimationFrame(tick);
@@ -397,16 +427,9 @@ export function createEngine(
   const autoDetail = () => {
     const zoom = zoomOf(camera);
     if (zoom < 1.7) return 0;
-    if (zoom < 3.6) return 1;
-    // Une case fait au moins 34 px.
-    const wanted = (EDGE * lens().focal) / (camera.alt * 34);
-    return (
-      2 +
-      Math.max(
-        0,
-        FINENESS.findLastIndex((cells) => cells <= wanted),
-      )
-    );
+    // Les régions, tant qu'aucune case n'est assez large.
+    const wanted = (EDGE * lens().focal) / (camera.alt * CELL_PX);
+    return 2 + FINENESS.findLastIndex((cells) => cells <= wanted);
   };
 
   /** Colore les zones : combien de commandes depuis le début, jusqu'à la date affichée. */
@@ -418,7 +441,7 @@ export function createEngine(
     const cells = cellsAt(detail);
     const found = new Map<
       string | number,
-      { count: number; name: string; texels: ReturnType<typeof cellOf>["texels"] }
+      { count: number; readonly name: string; readonly cell: Cell | null }
     >();
     for (const order of orders.slice(0, passed)) {
       const { country } = world.regions[order.region]!;
@@ -427,7 +450,7 @@ export function createEngine(
       const zone = found.get(id) ?? {
         count: 0,
         name: detail === 0 ? countryName(order.region) : regionName(order),
-        texels: cell?.texels ?? [],
+        cell,
       };
       zone.count += 1;
       found.set(id, zone);
@@ -437,7 +460,7 @@ export function createEngine(
     zones = new Map([...found].map(([id, { count }]) => [id, count]));
 
     const colorOf = (part: number): [color: Rgb, alpha: number] =>
-      part === 0 ? [ink, 0.045] : [fill, part * 0.92];
+      part === 0 ? [ink, EMPTY] : [fill, part * 0.92];
     const bytes = (count: number) =>
       inked(...colorOf(strength(count, most.count))).map((value) => Math.round(value * 255));
     if (cells === null) {
@@ -446,11 +469,11 @@ export function createEngine(
       );
       painter.upload(painter.zones);
     } else {
-      const { data, width } = painter.cells;
-      const [empty] = new Uint32Array(new Uint8Array(bytes(0)).buffer);
-      new Uint32Array(data.buffer).fill(empty!);
-      for (const { count, texels } of found.values())
-        for (const [x, y] of texels) data.set(bytes(count), (y * width + x) * 4);
+      const { data } = painter.cells;
+      data.fill(0);
+      for (const { count, cell } of found.values())
+        if (cell !== null)
+          putCell(data, cell, new Uint32Array(new Uint8Array(bytes(count)).buffer)[0]!);
       painter.upload(painter.cells);
     }
     const cssOf = (part: number) => {
@@ -465,27 +488,35 @@ export function createEngine(
     return true;
   };
 
+  /** Combien de jours une barre met à redescendre. */
+  const life = () => (options?.isFading === false ? Infinity : (options?.fadeDays ?? 30));
   /** De loin, les commandes à moins de 200 km partagent un trait ; de plus en plus près, elles se séparent. */
   const regroup = (t: number) => {
     const step = Math.round(2 * Math.log2(zoomOf(camera)));
-    const key = [change, step].join();
+    const key = [change, step, life()].join();
     if (key === spikesKey) return;
     spikesKey = key;
     const before = new Map(spikes.flatMap((spike) => spike.orders.map((o) => [o.key, spike])));
     const clusters = clusterOrders(orders, GROUP_KM / 2 ** (step / 2));
-    highestSum = highest(clusters);
+    highestSum = life() === Infinity ? 1 : highest(clusters, life());
     spikes = clusters.map((cluster): Spike => {
       const old = before.get(cluster.orders[0]!.key);
-      const from = old && old.p !== cluster.p ? { p: old.at, height: old.height } : null;
+      const from = old ? { p: old.at, height: old.height } : null;
       return { ...cluster, from, since: t, height: old?.height ?? 0, at: cluster.p, count: 0 };
     });
   };
 
-  const buildMarks = (t: number, grow: number) => {
+  const buildMarks = (t: number, grow: number, ink: Rgb) => {
     const marks: number[] = [];
     const line = (a: Vec, b: Vec, from: number[], to: number[], width: number) =>
       marks.push(...a, ...b, ...from, ...to, width);
-    const tallest = 0.4 * Math.min(1.1, camera.alt / HOME.alt) ** 0.9;
+    const shrink = Math.min(1.1, camera.alt / HOME.alt) ** 0.9;
+    const lasts = life();
+    /** Sans baisse, chaque commande a sa hauteur, sans jamais passer derrière la caméra. */
+    const heightOf = (sum: number) =>
+      lasts === Infinity
+        ? Math.min(0.8 * camera.alt, sum * shrink * BAR_UNIT * (options?.barHeight ?? 1))
+        : 0.4 * shrink * (sum / highestSum) ** 0.65;
     for (const spike of spikes) {
       let [sum, heat, newest] = [0, 0, 0];
       spike.count = 0;
@@ -495,27 +526,36 @@ export function createEngine(
         const hit = since === undefined ? null : strike(t - since);
         spike.count += 1;
         newest = order.day;
-        sum += remaining(day - order.day) * (hit?.height ?? 1);
+        sum += remaining(day - order.day, lasts) * (hit?.height ?? 1);
         heat = Math.max(heat, hit?.heat ?? 0);
       }
       if (spike.count === 0) {
         spike.height = 0;
         continue;
       }
-      const goal = tallest * (sum / highestSum) ** 0.65 * grow;
+      const goal = heightOf(sum) * grow;
       const part = clamp((t - spike.since) / REGROUP_MS, 0, 1);
       if (part === 1 || isStill) spike.from = null;
       const ease = 1 - (1 - part) ** 3;
       const { from } = spike;
       spike.at = from ? unit(mix(from.p, spike.p, ease)) : spike.p;
       spike.height = from ? from.height + (goal - from.height) * ease : goal;
-      const color = mix(mix(PINK, RED, freshness(day - newest)), WHITE, heat * 0.6);
+      const color = mix(mix(PINK, RED, freshness(day - newest, lasts)), WHITE, heat * 0.6);
       const base = scale(spike.at, 1.0015);
       // Le point reste à sa place quand le trait a fini de descendre.
       const dot = inked(color, (sum > 0 ? 0.95 : 0.42) * grow);
       line(base, base, dot, dot, sum > 0 ? 4.2 : 2.6);
       if (spike.height > 1e-4)
         line(base, scale(spike.at, 1 + spike.height), inked(color, 0.55), inked(color, 1), 2.2);
+      if (aim !== null && spike.orders.includes(aim.order)) {
+        // Ce qu'un clic ouvrira : sa part de la barre, ou son point, s'allume.
+        const [low, high] = [aim.from, aim.to].map((part) =>
+          scale(spike.at, 1.0015 + spike.height * part),
+        ) as [Vec, Vec];
+        const [halo, core] = [inked(RED, 0.45), inked(ink, 1)];
+        line(low, high, halo, halo, 12);
+        line(low, high, core, core, 4.5);
+      }
     }
     const pixel = camera.alt / lens().focal;
     for (const [order, since] of strikes) {
@@ -541,10 +581,11 @@ export function createEngine(
     return new Float32Array(marks);
   };
   /** Pendant que le globe tourne, ses traits ne changent pas : ils ne se refont qu'au besoin. */
-  const marksAt = (t: number, grow: number, { css }: Theme) => {
+  const marksAt = (t: number, grow: number, { css, ink }: Theme) => {
     const isMoving = grow < 1 || strikes.size > 0 || spikes.some(({ from }) => from !== null);
-    const key = isMoving ? "" : [spikesKey, camera.alt, day.toFixed(3), css].join();
-    if (isMoving || key !== marksKey) marks = buildMarks(t, grow);
+    const kept = [spikesKey, camera.alt, day.toFixed(3), css, options?.barHeight, aim?.order.key];
+    const key = isMoving ? "" : kept.join();
+    if (isMoving || key !== marksKey) marks = buildMarks(t, grow, ink);
     marksKey = key;
     return marks;
   };
@@ -721,9 +762,25 @@ export function createEngine(
     else if (isLive) timer = setTimeout(wake, 30_000);
   }
 
+  /** Les commandes d'une barre s'empilent, la plus ancienne en bas : celle qui est à cette hauteur. */
+  const aimAt = ({ height }: Spike, seen: ReadonlyArray<Placed>, reached: number) => {
+    const parts = seen.map((order) => remaining(day - order.day, life()));
+    const sum = parts.reduce((total, part) => total + part, 0);
+    let [order, from, to] = [seen.at(-1)!, 0, 0];
+    if (height > 1e-4 && sum > 0)
+      for (const [index, part] of parts.entries()) {
+        if (part === 0) continue;
+        [order, from, to] = [seen[index]!, to, to + part / sum];
+        if (to >= reached) break;
+      }
+    setAim(order.url === null ? null : { order, from, to });
+    return order;
+  };
   const hover = ({ x, y }: { readonly x: number; readonly y: number }) => {
     let nearest: Spike | null = null;
     let gap = 9;
+    /** À quelle hauteur de la barre est le curseur, de 0 à 1. */
+    let reached = 0;
     for (const spike of spikes) {
       if (spike.count === 0) continue;
       const foot = toScreen(camera, lens(), spike.at);
@@ -733,10 +790,11 @@ export function createEngine(
       const along = ((x - foot.x) * dx + (y - foot.y) * dy) / (dx * dx + dy * dy || 1);
       const part = clamp(along, 0, 1);
       const distance = Math.hypot(foot.x + part * dx - x, foot.y + part * dy - y);
-      if (distance < gap) [nearest, gap] = [spike, distance];
+      if (distance < gap) [nearest, gap, reached] = [spike, distance, part];
     }
     if (nearest) {
       const seen = nearest.orders.slice(0, nearest.count);
+      const order = aimAt(nearest, seen, reached);
       // Les plus fournis d'abord : un groupe peut être à cheval sur plusieurs pays.
       const names = (nameOf: (order: Placed) => string) => {
         const counts = new Map<string, number>();
@@ -745,18 +803,24 @@ export function createEngine(
       };
       const places = names(regionName);
       const others = places.length > 2 ? ` +${places.length - 2}` : "";
-      const lastDay = formatDay(seen.at(-1)!.day, { month: "short", day: "numeric" });
+      const labelOf = ({ day: at, value }: Placed) =>
+        `${formatDay(at, { month: "short", day: "numeric" })}, ${formatMoney(value)}`;
+      const isAlone = seen.length === 1;
       showHint(
         places.slice(0, 2).join(", ") + others,
         [
           names((order) => countryName(order.region)).join(", "),
-          `${plural(seen.length)}, last ${lastDay}`,
+          isAlone ? labelOf(order) : `${plural(seen.length)}, last ${labelOf(seen.at(-1)!)}`,
         ],
         x,
         y,
+        order.url === null
+          ? {}
+          : { action: isAlone ? "Open on Etsy" : `Open on Etsy: ${labelOf(order)}` },
       );
       return;
     }
+    setAim(null);
     const ground = toGround(camera, lens(), x, y);
     const region = ground === null ? -1 : regionAt(world, toDegrees(ground));
     if (ground === null || region < 0) return clearHint();
@@ -765,13 +829,9 @@ export function createEngine(
     const zone = cells === null ? (detail === 0 ? country : region) : cellOf(ground, cells).id;
     const count = zones.get(zone) ?? 0;
     const lines = detail === 0 ? [plural(count)] : [countryName(region), plural(count)];
-    showHint(
-      detail === 0 ? countryName(region) : name,
-      lines,
-      x,
-      y,
-      count / (view.getState().most.count || 1),
-    );
+    showHint(detail === 0 ? countryName(region) : name, lines, x, y, {
+      share: count / (view.getState().most.count || 1),
+    });
   };
 
   const listen = <K extends keyof HTMLElementEventMap>(
@@ -794,9 +854,8 @@ export function createEngine(
     skipIntro();
     canvas.setPointerCapture(event.pointerId);
     canvas.style.cursor = "grabbing";
-    held = { x: event.clientX, y: event.clientY, trail: [] };
+    held = { x: event.clientX, y: event.clientY, moved: 0, trail: [] };
     glide = null;
-    clearHint();
     wake();
   });
   listen(canvas, ["pointermove"], (event) => {
@@ -805,6 +864,8 @@ export function createEngine(
       hover(pointer);
       return;
     }
+    held.moved += Math.hypot(event.clientX - held.x, event.clientY - held.y);
+    if (held.moved > CLICK_PX) clearHint();
     const step = degreesPerPixel();
     camera = turnBy(
       camera,
@@ -819,10 +880,12 @@ export function createEngine(
   listen(canvas, ["pointerup", "pointercancel"], (event) => {
     if (held === null) return;
     const { x, y } = speedOf(held.trail, event.timeStamp);
+    const url = event.type === "pointerup" && held.moved <= CLICK_PX ? aim?.order.url : null;
     const step = degreesPerPixel();
     const speed = Math.hypot(x, y) * step;
     held = null;
-    canvas.style.cursor = "";
+    canvas.style.cursor = aim === null ? "" : "pointer";
+    if (url) onOpen(url);
     if (speed > 0.004 && !isStill)
       glide = {
         kind: "coast",

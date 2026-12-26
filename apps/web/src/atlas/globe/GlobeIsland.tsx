@@ -7,20 +7,25 @@ import {
   PlayIcon,
   RefreshCwIcon,
   Rotate3dIcon,
+  SlidersHorizontalIcon,
   TriangleAlertIcon,
 } from "lucide-react";
 import { useStore } from "zustand";
 
 import { FileSurfaceAction } from "../../components/files/fileSurfaceChrome";
 import { Button } from "../../components/ui/button";
+import { Popover, PopoverPopup, PopoverTrigger } from "../../components/ui/popover";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Spinner } from "../../components/ui/spinner";
+import { Switch } from "../../components/ui/switch";
 import { Toggle } from "../../components/ui/toggle";
 import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { cn } from "../../lib/utils";
+import { SETTING, SettingValue } from "../graph/GraphIsland";
 import { Slider } from "../Slider";
-import { detailName, DETAILS, type GlobeEngine } from "./engine";
+import { detailName, DETAILS, type GlobeEngine, HIGHEST_BAR } from "./engine";
 import { checkGlobe, useGlobeData, useGlobeOptions } from "./globeStore";
-import { toggleShop } from "./orders";
+import { FADES, toggleShop } from "./orders";
 
 const Gap = () => <span className="mx-0.5 h-4 w-px bg-border" />;
 
@@ -87,6 +92,7 @@ export function GlobeIsland({
         </SharedTooltipTrigger>
       ))}
       <Gap />
+      <BarsPopover />
       <FileSurfaceAction
         label="Rotate slowly"
         pressed={isSpinning}
@@ -99,6 +105,60 @@ export function GlobeIsland({
         <MaximizeIcon className="size-3.5" />
       </FileSurfaceAction>
     </div>
+  );
+}
+
+function BarsPopover() {
+  const { isFading, fadeDays, barHeight } = useGlobeOptions();
+  return (
+    <Popover>
+      <SharedTooltipTrigger
+        render={
+          <PopoverTrigger
+            render={<Button variant="ghost-muted" size="icon-sm" aria-label="Bars" />}
+          />
+        }
+        label="Bars"
+      >
+        <SlidersHorizontalIcon className="size-3.5" />
+      </SharedTooltipTrigger>
+      <PopoverPopup side="top" sideOffset={8} width="md" padding="compact" aria-label="Bars">
+        <div className={cn(SETTING, "grid-cols-[1fr_auto]")}>
+          Bars go down over time
+          <Switch
+            size="sm"
+            aria-label="Bars go down over time"
+            checked={isFading}
+            onCheckedChange={(on) => useGlobeOptions.setState({ isFading: on })}
+          />
+        </div>
+        <div className={cn(SETTING, "grid-cols-[6rem_1fr_3.5rem]")}>
+          {isFading ? "Gone after" : "Height per order"}
+          {isFading ? (
+            <Slider
+              label="Gone after"
+              value={FADES.findLastIndex((days) => days <= fadeDays)}
+              min={0}
+              max={FADES.length - 1}
+              step={1}
+              onChange={(index) => useGlobeOptions.setState({ fadeDays: FADES[index]! })}
+            />
+          ) : (
+            <Slider
+              label="Height per order"
+              value={barHeight}
+              min={1}
+              max={HIGHEST_BAR}
+              step={1}
+              onChange={(value) => useGlobeOptions.setState({ barHeight: value })}
+            />
+          )}
+          <SettingValue>
+            {isFading ? `${fadeDays} ${fadeDays === 1 ? "day" : "days"}` : barHeight}
+          </SettingValue>
+        </div>
+      </PopoverPopup>
+    </Popover>
   );
 }
 

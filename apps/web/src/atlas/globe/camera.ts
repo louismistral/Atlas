@@ -16,7 +16,7 @@ export interface Lens {
 }
 /** L'Atlantique, de face : l'Europe et l'Amérique du Nord d'un coup d'œil. */
 export const HOME: Camera = { lon: -37, lat: 35, alt: 2 };
-export const CLOSEST = 0.08;
+export const CLOSEST = 0.016;
 export const FARTHEST = HOME.alt * 1.15;
 /** 1 quand la Terre entière est à l'écran. */
 export const zoomOf = ({ alt }: Camera) => HOME.alt / alt;

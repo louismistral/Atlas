@@ -1,6 +1,6 @@
 // [Atlas] A36 : le dessin du globe sur la carte graphique (WebGL2), sans bibliothèque. Trois petits programmes :
 // la boule, les pays, et un trait à bouts ronds pour tout le reste (contours, commandes, points, anneaux).
-import { FACES, GRID } from "./cells";
+import { FACES, SIDE, TRIES } from "./cells";
 import { dot, type Vec, type World } from "./world";
 
 export type Rgb = readonly [number, number, number];
@@ -34,12 +34,11 @@ export interface Scene {
   readonly fade: readonly [from: number, to: number];
   readonly wave: Wave | null;
 }
-export interface Texture {
+export interface Texture<Data extends Uint8Array | Uint32Array> {
   readonly texture: WebGLTexture;
   readonly width: number;
   readonly height: number;
-  /** Couleurs déjà multipliées par leur opacité. */
-  readonly data: Uint8Array;
+  readonly data: Data;
 }
 /** Nombres par trait dans `Scene.marks` : a, b (points), couleur en a, couleur en b, épaisseur. */
 const MARK = 15;
@@ -48,6 +47,8 @@ const POINTS = 1024;
 /** Zones par ligne dans la texture des zones. */
 const ZONES = 64;
 export const RED: Rgb = [1, 0.23, 0.19];
+/** L'opacité d'une zone sans commande. */
+export const EMPTY = 0.045;
 
 const HEAD = `#version 300 es
 precision highp float; precision highp int;
@@ -107,7 +108,7 @@ void main() {
   }
 }`,
     `in vec3 v; flat in vec4 zone; flat in int near; out vec4 color;
-uniform sampler2D uCells; uniform mat3 uFaces[${FACES.length}]; uniform float uN, uPixel; uniform vec3 uInk;
+uniform highp usampler2D uCells; uniform mat3 uFaces[${FACES.length}]; uniform float uN, uPixel; uniform vec3 uInk;
 void main() {
   vec3 p = normalize(v); float front = facing(uTurn * p); if (front <= 0.) discard;
   vec4 fill = zone;
@@ -122,7 +123,15 @@ void main() {
     if (over != 0.) { if (gap.x >= gap.y && gap.x >= gap.z) r.x -= over; else if (gap.y >= gap.z) r.y -= over; else r.z -= over; }
     vec3 d = b - r;
     float edge = (1. - max(abs(d.x - d.y), max(abs(d.y - d.z), abs(d.z - d.x)))) * .5;
-    fill = texelFetch(uCells, ivec2(face % 5, face / 5) * ${GRID} + ivec2(r.xy), 0);
+    // La table de putCell, dans cells.ts.
+    uint key = uint((face * 1024 + int(r.x)) * 1024 + int(r.y) + 1), slot = key * 0x9e3779b9u >> 18;
+    fill = vec4(uInk, 1.) * ${EMPTY};
+    for (int i = 0; i < ${TRIES}; i++) {
+      uvec2 found = texelFetch(uCells, ivec2(slot % ${SIDE}u, slot / ${SIDE}u), 0).rg;
+      if (found.x == key) fill = vec4(uvec4(found.y, found.y >> 8, found.y >> 16, found.y >> 24) & 255u) / 255.;
+      if (found.x == key || found.x == 0u) break;
+      slot = (slot + 1u) % ${SIDE * SIDE}u;
+    }
     float line = .16 * (1. - smoothstep(0., 1.1, edge / uPixel)) * smoothstep(0., .35, front) * (1. - fill.a * .6);
     fill += vec4(uInk, 1.) * line;
   }
@@ -183,9 +192,11 @@ void main() {
 } as const;
 
 export interface Painter {
-  readonly zones: Texture;
-  readonly cells: Texture;
-  readonly upload: (texture: Texture) => void;
+  /** Une couleur par région, déjà multipliée par son opacité. */
+  readonly zones: Texture<Uint8Array>;
+  /** Remplie par `putCell`. */
+  readonly cells: Texture<Uint32Array>;
+  readonly upload: (texture: Texture<Uint8Array | Uint32Array>) => void;
   readonly draw: (scene: Scene) => void;
   readonly dispose: () => void;
 }
@@ -308,16 +319,22 @@ export function createPainter(canvas: HTMLCanvasElement, world: World): Painter 
     read(line.attribute("colorB"), 4, MARK, 10, 1);
     read(line.attribute("width"), 1, MARK, 14, 1);
   });
-  const texture = (width: number, height: number): Texture => {
+  const texture = <Data extends Uint8Array | Uint32Array>(
+    width: number,
+    height: number,
+    data: Data,
+  ): Texture<Data> => {
     const made = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, made);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height);
+    const kind = data instanceof Uint8Array ? gl.RGBA8 : gl.RG32UI;
+    gl.texStorage2D(gl.TEXTURE_2D, 1, kind, width, height);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-    return { texture: made, width, height, data: new Uint8Array(width * height * 4) };
+    return { texture: made, width, height, data };
   };
-  const zones = texture(ZONES, Math.ceil(world.regions.length / ZONES));
-  const cells = texture(GRID * 5, GRID * 4);
+  const zoneRows = Math.ceil(world.regions.length / ZONES);
+  const zones = texture(ZONES, zoneRows, new Uint8Array(ZONES * zoneRows * 4));
+  const cells = texture(SIDE, SIDE, new Uint32Array(SIDE * SIDE * 2));
   const faces = new Float32Array(FACES.flatMap(({ rows }) => rows.flat()));
 
   // Seul le bord des pays a besoin de l'antialiasing de la carte graphique : tout le reste est déjà adouci par le
@@ -441,7 +458,9 @@ export function createPainter(canvas: HTMLCanvasElement, world: World): Painter 
     draw,
     upload: ({ texture: target, width, height, data }) => {
       gl.bindTexture(gl.TEXTURE_2D, target);
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, data);
+      const [format, type] =
+        data instanceof Uint8Array ? [gl.RGBA, gl.UNSIGNED_BYTE] : [gl.RG_INTEGER, gl.UNSIGNED_INT];
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, width, height, format, type, data);
     },
     dispose: () => gl.getExtension("WEBGL_lose_context")?.loseContext(),
   };
