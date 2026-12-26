@@ -16,7 +16,8 @@ import {
   sumsAt,
   toggleShop,
 } from "./orders";
-import { buildWorld, dot, onSphere, type WorldFile } from "./world";
+import { dot, onSphere } from "./world";
+import { buildWorld, type WorldFile } from "./worldBuild";
 
 const source = (path: string) => NodeFS.readFileSync(new URL(path, import.meta.url), "utf8");
 const world = buildWorld(JSON.parse(source("./world.topojson")) as WorldFile);

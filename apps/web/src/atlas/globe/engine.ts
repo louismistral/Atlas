@@ -222,6 +222,9 @@ export function createEngine(
   let series = readSeries([], "revenue", true, 0, 0);
   let seriesKey = "";
   let rulerKey = "";
+  let marks = new Float32Array();
+  let marksKey = "";
+  let [shownClear, shownUi] = [NaN, NaN];
   const strikes = new Map<Placed, number>();
   let arrival: { readonly order: Placed; readonly since: number } | null = null;
   let glide:
@@ -478,7 +481,7 @@ export function createEngine(
     });
   };
 
-  const marksAt = (t: number, grow: number) => {
+  const buildMarks = (t: number, grow: number) => {
     const marks: number[] = [];
     const line = (a: Vec, b: Vec, from: number[], to: number[], width: number) =>
       marks.push(...a, ...b, ...from, ...to, width);
@@ -535,6 +538,14 @@ export function createEngine(
         for (let step = 0; step < 40; step += 1) line(at(step), at(step + 1), color, color, 1.6);
       }
     }
+    return new Float32Array(marks);
+  };
+  /** Pendant que le globe tourne, ses traits ne changent pas : ils ne se refont qu'au besoin. */
+  const marksAt = (t: number, grow: number, { css }: Theme) => {
+    const isMoving = grow < 1 || strikes.size > 0 || spikes.some(({ from }) => from !== null);
+    const key = isMoving ? "" : [spikesKey, camera.alt, day.toFixed(3), css].join();
+    if (isMoving || key !== marksKey) marks = buildMarks(t, grow);
+    marksKey = key;
     return marks;
   };
 
@@ -665,6 +676,8 @@ export function createEngine(
     const zoom = zoomOf(camera);
     const cells = cellsAt(detail);
     const near = clamp((zoom - 1) / 2.2, 0, 1);
+    /** 0 de loin, 1 de près : la carte passe sous la règle du temps et l'échelle des couleurs. */
+    const clear = clamp((zoom - 1.15) * 4, 0, 1);
     const rows = rowsOf(camera);
     const { focal, shift } = lens(intro.scale);
     painter!.draw({
@@ -682,11 +695,12 @@ export function createEngine(
         [1, isDark ? 0.55 : 0.5],
         [0.8, cells !== null ? 0.14 : detail === 1 ? 0.3 : 0.08 + 0.16 * near],
       ],
-      marks: marksAt(t, intro.spikes),
+      marks: marksAt(t, intro.spikes, colors),
+      fade: [90 + clear * 75, 215 + clear * 55],
       wave: waveAt(t),
     });
-    box.style.setProperty("--globe-near", String(clamp((zoom - 1.15) * 4, 0, 1)));
-    box.style.setProperty("--globe-ui", String(intro.ui));
+    if (clear !== shownClear) box.style.setProperty("--globe-near", String((shownClear = clear)));
+    if (intro.ui !== shownUi) box.style.setProperty("--globe-ui", String((shownUi = intro.ui)));
     if (isTinted && pointer !== null && view.getState().hint !== null) hover(pointer);
     placeNews(t);
     paintRuler(ink);

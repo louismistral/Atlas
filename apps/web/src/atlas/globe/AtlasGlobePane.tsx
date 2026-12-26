@@ -26,9 +26,10 @@ import { AtlasPaneButtons, InTopBar } from "../panes/paneActions";
 import { createEngine, FULL_DATE, type GlobeEngine } from "./engine";
 import { GlobeIsland } from "./GlobeIsland";
 import { followGlobe, useGlobeData, useGlobeOptions } from "./globeStore";
+import { loadWorld } from "./loadWorld";
 import { formatDay, formatMeasure, formatMoney, MEASURES, sumsAt } from "./orders";
 import { RULER_HEIGHT } from "./ruler";
-import { loadWorld, type World } from "./world";
+import type { World } from "./world";
 
 export default function AtlasGlobePane({ active }: { readonly active: boolean }) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- relit les commandes tant que le globe est à l'écran
@@ -119,9 +120,6 @@ function LoadedGlobe(props: {
   return <Globe key={restarts} world={world} data={props.data} restart={setRestarts} />;
 }
 
-/** La carte s'efface sous la règle du temps quand on zoome. */
-const MAP_FADE =
-  "linear-gradient(transparent calc(90px + var(--globe-near) * 75px), black calc(215px + var(--globe-near) * 55px))";
 const RULER_FADE = "linear-gradient(90deg, transparent, black 28% 72%, transparent)";
 
 function Globe(props: {
@@ -161,7 +159,7 @@ function Globe(props: {
       className="@container relative isolate min-h-0 flex-1 overflow-hidden text-foreground select-none"
       style={{ "--globe-near": 0, "--globe-ui": 0 } as CSSProperties}
     >
-      <div ref={stage} className="absolute inset-0" style={{ maskImage: MAP_FADE }} />
+      <div ref={stage} className="absolute inset-0" />
       <div style={{ opacity: "var(--globe-ui)" }}>
         <div className="pointer-events-none absolute inset-x-0 top-0 pt-2 *:pointer-events-auto">
           {engine ? <DateLine engine={engine} /> : null}
