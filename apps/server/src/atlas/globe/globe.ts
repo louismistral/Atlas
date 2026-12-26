@@ -11,9 +11,9 @@ const DAY_MS = 24 * 60 * MINUTE_MS;
  * Louis : 500 appels à Etsy par jour au plus sans qu'il clique. Au-delà de ce seuil, une lecture par heure et plus de
  * synchro : ce qui reste suffit à finir la journée, même si une synchro a échoué en boucle.
  */
-export const AUTO_LIMIT = 420;
-/** Ce qu'une question ratée a pu coûter. */
-const WORST = { orders: 1, sync: 12 };
+export const AUTO_LIMIT = 380;
+/** Ce qu'une question ratée a pu coûter. Une synchro de la plus grosse boutique : 24 appels en décembre 2026. */
+const WORST = { orders: 2, sync: 30 };
 /** Une commande annulée ou payée en retard se corrige en relisant ses deux derniers jours, puis tout une fois par jour. */
 const OVERLAP_S = 2 * 24 * 60 * 60;
 

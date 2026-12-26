@@ -19,8 +19,8 @@ const raw = (id: string, at: number) => ({
   value: 12,
 });
 
-/** Un faux Tracklog : une boutique, ses commandes, ce qu'on lui a demandé. */
-function setup(initial: GlobeState = EMPTY_STATE) {
+/** Un faux Tracklog : ses boutiques, leurs commandes, ce qu'on lui a demandé. */
+function setup(ids: ReadonlyArray<string> = ["shop"]) {
   const world = {
     now: START,
     orders: [raw("a", START / 1000 - 9 * 86_400), raw("b", START / 1000 - 3600)],
@@ -29,10 +29,10 @@ function setup(initial: GlobeState = EMPTY_STATE) {
     isSyncDown: false,
     asked: [] as Array<Readonly<Record<string, unknown>>>,
     located: 0,
-    saved: initial,
+    saved: EMPTY_STATE as GlobeState,
   };
   const days: ReadonlyArray<GlobeDay> = [["shop", "2026-12-25", 1, 12, 5]];
-  const globe = createGlobe(initial, {
+  const globe = createGlobe(EMPTY_STATE, {
     now: () => world.now,
     save: async (state) => void (world.saved = state),
     locate: async (addresses) => {
@@ -45,10 +45,10 @@ function setup(initial: GlobeState = EMPTY_STATE) {
       if (body.sync === true) {
         if (world.isSyncDown) throw new Error("sync down");
         world.syncedAt = world.now;
-        return { calls: 10 };
+        return { calls: 24 };
       }
       if (body.business === undefined)
-        return { shops: [{ id: "shop", label: "Shop", syncedAt: world.syncedAt }], days };
+        return { shops: ids.map((id) => ({ id, label: id, syncedAt: world.syncedAt })), days };
       return { calls: 1, orders: world.orders.filter(({ at }) => at >= Number(body.since)) };
     },
   });
@@ -106,8 +106,8 @@ describe("lecture", () => {
 
 describe("appels à Etsy", () => {
   /** Panneau ouvert un jour entier : le globe est demandé toutes les 30 s, avec une commande de temps en temps. */
-  const runDay = async (everyHours: number, isSyncDown = false) => {
-    const { world, globe } = setup();
+  const runDay = async (shops: ReadonlyArray<string>, everyHours: number, isSyncDown = false) => {
+    const { world, globe } = setup(shops);
     world.isSyncDown = isSyncDown;
     for (let step = 0; step < 24 * 120; step += 1) {
       if (step > 0 && step % (everyHours * 120) === 0)
@@ -119,11 +119,11 @@ describe("appels à Etsy", () => {
   };
 
   it("une boutique : 144 lectures par jour, et une synchro par commande", async () => {
-    expect(await runDay(6)).toBe(144 + 10 + 3 * 10);
+    expect(await runDay(["a"], 6)).toBe(144 + 24 + 3 * 24);
   });
-  it("ne dépasse jamais 500, même avec une commande par heure ou une synchro en panne", async () => {
-    expect(await runDay(1)).toBeLessThanOrEqual(500);
-    expect(await runDay(1, true)).toBeLessThanOrEqual(500);
+  it("deux boutiques : jamais plus de 500, même avec une commande par heure ou une synchro en panne", async () => {
+    for (const isSyncDown of [false, true])
+      expect(await runDay(["a", "b"], 1, isSyncDown)).toBeLessThanOrEqual(500);
   });
   it("ralentit au seuil, et ne compte pas ce que Louis demande", async () => {
     const calls = { day: "2026-12-26", count: AUTO_LIMIT };
