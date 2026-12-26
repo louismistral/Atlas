@@ -15,6 +15,8 @@ const FRAME_MS = 8;
 
 /** Dernière place des points de chaque graphe : une relecture ou un retour ne remet pas tout à zéro. */
 const positions = new Map<string, ReadonlyMap<string, GraphNode>>();
+/** Ce qui les a placés, une fois à l'équilibre : le même graphe n'a plus rien à calculer. */
+const settled = new Map<string, string>();
 
 function usePlacedGraph(pane: GraphPane, data: GraphData, selected: string | null) {
   const view = useGraphView(pane);
@@ -39,13 +41,15 @@ function usePlacedGraph(pane: GraphPane, data: GraphData, selected: string | nul
     };
     const graph = linkGraph(data, filters, extra);
     const known = positions.get(key);
+    const cause = JSON.stringify([graph.nodes.map(({ path }) => path), graph.edges, forces]);
     const simulation = createSimulation({
       edges: graph.edges,
       pinned: graph.main,
       forces,
       start: graph.nodes.map(({ path }) => known?.get(path)),
-      heat: known ? 0.4 : 1,
+      heat: known ? (settled.get(key) === cause ? 0 : 0.4) : 1,
     });
+    settled.delete(key);
     let frame = 0;
     const show = () => {
       const nodes = graph.nodes.map((node, index) => {
@@ -55,7 +59,8 @@ function usePlacedGraph(pane: GraphPane, data: GraphData, selected: string | nul
       });
       positions.set(key, new Map(nodes.map((node) => [node.path, node])));
       setPlaced({ nodes, links: graph.links, main: graph.main });
-      if (!simulation.isCold()) frame = requestAnimationFrame(move);
+      if (simulation.isCold()) settled.set(key, cause);
+      else frame = requestAnimationFrame(move);
     };
     const move = () => {
       const end = performance.now() + FRAME_MS;

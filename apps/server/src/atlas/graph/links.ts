@@ -98,7 +98,9 @@ async function citationsOf(path: string): Promise<Citations | null> {
     const stamp = `${mtimeMs}:${size}`;
     const known = cache.get(path);
     if (known?.stamp === stamp) return known.citations;
-    const citations = findCitations(await NodeFSP.readFile(path, "utf8"));
+    const found = findCitations(await NodeFSP.readFile(path, "utf8"));
+    // Recopié : un bout de texte découpé garde en mémoire tout le fichier d'où il vient.
+    const citations = JSON.parse(JSON.stringify(found)) as Citations;
     cache.set(path, { stamp, citations });
     return citations;
   } catch {
@@ -271,7 +273,14 @@ export async function readLinks(folder: string, tree: GraphFolder): Promise<Grap
   const outside = new Set<string>();
   const read = async (path: string) => {
     const citations = await citationsOf(isAbsolute(path) ? path : `${root}/${path}`);
-    if (!citations) return;
+    if (!citations) return null;
+    const found = await Promise.all(citations.files.map((citation) => resolve(path, citation)));
+    return { path, citations, found };
+  };
+  // Lus ensemble, ajoutés dans l'ordre : un dossier où rien n'a changé donne exactement le même texte.
+  const add = (file: Awaited<ReturnType<typeof read>>) => {
+    if (!file) return;
+    const { path, citations, found } = file;
     const seen = new Set<string>([path]);
     const link = (to: string) => {
       if (seen.has(to)) return;
@@ -281,11 +290,11 @@ export async function readLinks(folder: string, tree: GraphFolder): Promise<Grap
         isAbsolute(to) && graphIsMarkdown(to) && !to.split("/").includes(GRAPH_SECOND_BRAIN);
       if (follows && outside.size < MAX_FOLLOWED_OUTSIDE) outside.add(to);
     };
-    for (const citation of citations.files) {
-      const found = await resolve(path, citation);
-      if (found !== null) link(found);
-      else if (citation.explicit) broken += 1;
-    }
+    citations.files.forEach(({ explicit }, index) => {
+      const to = found[index]!;
+      if (to !== null) link(to);
+      else if (explicit) broken += 1;
+    });
     for (const page of citations.notion) {
       const known = notion.get(page.id);
       if (!known || (known.title === "" && page.title !== "")) notion.set(page.id, page);
@@ -294,9 +303,9 @@ export async function readLinks(folder: string, tree: GraphFolder): Promise<Grap
   };
   const markdown = files.filter(graphIsMarkdown);
   for (let start = 0; start < markdown.length; start += FILES_AT_ONCE)
-    await Promise.all(markdown.slice(start, start + FILES_AT_ONCE).map(read));
+    (await Promise.all(markdown.slice(start, start + FILES_AT_ONCE).map(read))).forEach(add);
   // La lecture d'un fichier en ajoute d'autres à la fin : la boucle les prend aussi.
-  for (const path of outside) await read(path);
+  for (const path of outside) add(await read(path));
   return {
     links,
     notion: Object.fromEntries(
@@ -306,7 +315,7 @@ export async function readLinks(folder: string, tree: GraphFolder): Promise<Grap
   };
 }
 
-/** Appelle `onChange` une fois, dès qu'un markdown du dossier est écrit, créé ou supprimé. Rend de quoi arrêter. */
+/** Appelle `onChange` une fois, dès qu'un markdown du dossier change, et s'arrête. Rend de quoi arrêter avant. */
 export function watchMarkdown(root: string, onChange: () => void) {
   const since = Date.now();
   let settle: NodeJS.Timeout | undefined;
@@ -316,12 +325,17 @@ export function watchMarkdown(root: string, onChange: () => void) {
     // Sous Windows, lire un fichier compte comme un changement : seule une vraie écriture est retenue.
     NodeFS.stat(NodePath.join(root, name), (error, stat) => {
       if (settle || (!error && Math.max(stat.mtimeMs, stat.ctimeMs) < since)) return;
-      settle = setTimeout(onChange, 150);
+      settle = setTimeout(done, 150);
     });
   });
-  watcher.on("error", onChange);
-  return () => {
+  const stop = () => {
     clearTimeout(settle);
     watcher.close();
   };
+  const done = () => {
+    stop();
+    onChange();
+  };
+  watcher.on("error", done);
+  return stop;
 }

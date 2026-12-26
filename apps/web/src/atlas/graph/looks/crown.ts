@@ -12,10 +12,10 @@ import {
   folderNode,
   line,
   type PlaceLook,
-  radialText,
   sum,
   TAU,
 } from "./look";
+import { drawRadialNames } from "./radialNames";
 
 const CELL = 3.6;
 /** La place d'un nom le long d'un rayon. */
@@ -134,13 +134,15 @@ export const placeCrown: PlaceLook = (data, view) => {
         context.globalAlpha *= isOn(index) ? 1 : 0.3;
         context.stroke();
       });
-      if (scale > 0.45)
-        for (const { index, angle, end, text, bold } of titles) {
-          context.globalAlpha = (isOn(index) ? 1 : 0.25) * part;
-          context.fillStyle = bold ? colors.foreground : colors.muted;
-          context.font = `${bold ? 600 : 400} 10px ${fontFamily}`;
-          radialText(context, text, end, angle);
-        }
+      const names = titles.map(({ index, angle, end, text, bold }) => ({
+        text,
+        font: `${bold ? 600 : 400} 10px ${fontFamily}`,
+        color: bold ? colors.foreground : colors.muted,
+        alpha: (isOn(index) ? 1 : 0.25) * part,
+        radius: end,
+        angle,
+      }));
+      drawRadialNames(frame, scale > 0.45 ? names : []);
       centerText(frame);
     },
   };

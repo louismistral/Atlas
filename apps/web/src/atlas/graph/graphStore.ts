@@ -57,8 +57,6 @@ interface GraphStore {
   readonly folders: Readonly<Record<string, GraphFolder>>;
   /** Par graphe. */
   readonly views: Readonly<Record<string, GraphPaneView>>;
-  /** Par graphe ; sans cadrage, le graphe entier est montré, et le reste quand le panneau change de taille. */
-  readonly cameras: Readonly<Record<string, GraphCamera | null>>;
   /** Par panneau latéral : ce qu'on y a regardé. */
   readonly trails: Readonly<Record<string, Trail>>;
 }
@@ -72,7 +70,6 @@ export const useGraphStore = create<GraphStore>()(
       reads: {},
       folders: {},
       views: {},
-      cameras: {},
       trails: {},
     }),
     {
@@ -120,11 +117,15 @@ export function setGraphFilters(pane: GraphPane, change: Partial<GraphFilters>) 
   useGraphStore.setState((state) => ({ filters: { ...state.filters, ...change } }));
 }
 
-export const useGraphCamera = ({ id }: GraphPane) =>
-  useGraphStore((state) => state.cameras[id]) ?? null;
+/**
+ * Par graphe ; sans cadrage, le graphe entier est montré, et le reste quand le panneau change de taille. À part : le
+ * cadrage change à chaque image d'un zoom, et chaque changement du reste s'écrit sur le disque.
+ */
+export const useGraphCameras = create<Readonly<Record<string, GraphCamera | null>>>()(() => ({}));
+export const useGraphCamera = ({ id }: GraphPane) => useGraphCameras((state) => state[id]) ?? null;
 /** Null : tout le graphe. */
 export const setGraphCamera = ({ id }: GraphPane, camera: GraphCamera | null) =>
-  useGraphStore.setState(({ cameras }) => ({ cameras: { ...cameras, [id]: camera } }));
+  useGraphCameras.setState({ [id]: camera });
 
 /** Les bulles dépliées du dossier au centre, en chemins depuis lui. */
 export const expandedInside = (folder: string, expanded: ReadonlyArray<string>) =>
@@ -139,7 +140,7 @@ export function expandGraphFolder(pane: GraphPane, node: GraphNode, selected: st
   const { path } = node;
   const expanded = [...view.expanded, fullPath(pane.folder, path)];
   updateGraphView(pane, { expanded });
-  const camera = state.cameras[pane.id];
+  const camera = useGraphCameras.getState()[pane.id];
   const moved = buildGraph(scan.tree, view, {
     selected,
     expanded: expandedInside(pane.folder, expanded),
@@ -210,27 +211,54 @@ export function useFolderToOpen() {
   return useLastSessionFolder() ?? lastFolder;
 }
 
-let loads = 0;
-/** Par dossier : le numéro de la dernière lecture affichée, et son texte. */
-const applied = new Map<string, { readonly load: number; readonly text: string | null }>();
-export async function loadGraph(root: string) {
-  loads += 1;
-  const load = loads;
-  const text = await atlasRequest("/api/atlas/graph", { path: root })
-    .then((response) => (response.ok ? response.text() : null))
-    .catch(() => null);
-  const last = applied.get(root);
-  if (last && last.load > load) return;
-  applied.set(root, { load, text });
-  // Rien n'a changé : le graphe ne bouge pas.
-  if (last && last.text === text) return;
-  const scan = text === null ? null : readScan(JSON.parse(text) as GraphScan, root);
+/** Par dossier : le numéro que le serveur a donné à la version affichée. */
+const versions = new Map<string, string>();
+async function readGraph(root: string) {
+  const known = versions.get(root);
+  let scan: GraphData | null = null;
+  versions.delete(root);
+  try {
+    const response = await atlasRequest("/api/atlas/graph", {
+      path: root,
+      ...(known && { known }),
+    });
+    // Rien n'a changé : le graphe ne bouge pas.
+    if (response.status === 204 && known) {
+      versions.set(root, known);
+      return;
+    }
+    if (response.ok) scan = readScan((await response.json()) as GraphScan, root);
+    const version = response.headers.get("etag");
+    if (scan && version) versions.set(root, version);
+  } catch {
+    // Le serveur ne répond pas : `failed`, plus bas.
+  }
   useGraphStore.setState(({ reads }) => ({
     reads: {
       ...reads,
       [root]: scan ? { scan, failed: false } : { scan: reads[root]?.scan ?? null, failed: true },
     },
   }));
+}
+
+const reading = new Map<string, { isStale: boolean; readonly done: Promise<void> }>();
+/** Une lecture à la fois par dossier ; demandée pendant une autre, elle suit : ce qui a changé entre-temps compte. */
+export function loadGraph(root: string): Promise<void> {
+  const current = reading.get(root);
+  if (current) {
+    current.isStale = true;
+    return current.done;
+  }
+  const readAll = async () => {
+    do {
+      entry.isStale = false;
+      await readGraph(root);
+    } while (entry.isStale);
+    reading.delete(root);
+  };
+  const entry = { isStale: false, done: Promise.resolve().then(readAll) };
+  reading.set(root, entry);
+  return entry.done;
 }
 
 /** Les dossiers du second brain, jusqu'aux projets. */

@@ -14,10 +14,11 @@ import {
   folderNode,
   line,
   type PlaceLook,
-  radialText,
+  screenOf,
   sum,
   TAU,
 } from "./look";
+import { drawRadialNames } from "./radialNames";
 
 const MOST_FOLDERS = 160;
 const CORE = 64;
@@ -106,6 +107,7 @@ export const placeOrbits: PlaceLook = (data, view) => {
       const { context, colors, fontFamily, scale, focus, isOn, isTrail } = frame;
       const isLit = focus > 0;
       const thin = 1 / Math.min(1, scale);
+      const isOnScreen = screenOf(context);
       const alphaOf = (index: number, dim: number) =>
         (!isLit || isOn(index) ? 1 : dim) * (frame.nodes[index]!.alpha ?? 1);
       const rings: number[] = [];
@@ -124,6 +126,18 @@ export const placeOrbits: PlaceLook = (data, view) => {
         if (!parent) return;
         const lit = isLit && isTrail(index);
         const isFile = kind === "file";
+        if (
+          isFile &&
+          isDense &&
+          parent.level > 0 &&
+          !isOnScreen(
+            Math.min(parent.x, node.x) - 2 * thin,
+            Math.min(parent.y, node.y) - 2 * thin,
+            Math.max(parent.x, node.x) + 2 * thin,
+            Math.max(parent.y, node.y) + 2 * thin,
+          )
+        )
+          return;
         const isRed = isFile && instructions.has(node.path);
         context.strokeStyle = isRed ? colors.accent : lit ? colors.foreground : colors.muted;
         context.lineWidth = (lit || isRed ? 1.4 : 0.8) * thin;
@@ -134,7 +148,12 @@ export const placeOrbits: PlaceLook = (data, view) => {
         else branch(context, [parent.radius, parent.angle], [node.radius, node.angle]);
       });
       frame.nodes.forEach((node, index) => {
-        if (node.kind !== "file") return;
+        const room = sizeOf(node) + 2;
+        if (
+          node.kind !== "file" ||
+          !isOnScreen(node.x - room, node.y - room, node.x + room, node.y + room)
+        )
+          return;
         const isRed = instructions.has(node.path);
         const isHollow = !isRed && node.family === "notes" && index !== focus;
         disc(context, [node.x, node.y], sizeOf(node));
@@ -169,20 +188,22 @@ export const placeOrbits: PlaceLook = (data, view) => {
         context.stroke();
       });
 
-      context.fillStyle = colors.foreground;
-      frame.nodes.forEach((node, index) => {
-        if (node.kind !== "folder" || node.level !== 1 || node.leaving || scale < 0.5) return;
-        context.font = `500 10.5px ${fontFamily}`;
-        context.globalAlpha = alphaOf(index, 0.25);
+      const titles = frame.nodes.flatMap((node, index) => {
+        if (node.kind !== "folder" || node.level !== 1 || node.leaving || scale < 0.5) return [];
         const longest = Math.floor((node.radius - sizeOf(node) - CORE - 16) / 5.6);
-        radialText(
-          context,
-          folderLabel(node.name, longest),
-          node.radius - sizeOf(node) - 6,
-          node.angle,
-          false,
-        );
+        return [
+          {
+            text: folderLabel(node.name, longest),
+            font: `500 10.5px ${fontFamily}`,
+            color: colors.foreground,
+            alpha: alphaOf(index, 0.25),
+            radius: node.radius - sizeOf(node) - 6,
+            angle: node.angle,
+            outward: false,
+          },
+        ];
       });
+      drawRadialNames(frame, titles);
       const names = frame.nodes.flatMap((node, index) => {
         const isNamed =
           index === focus ||

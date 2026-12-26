@@ -2,7 +2,8 @@
 // plus longue que la note a de liens.
 import { isElsewhere } from "../graph";
 import { linkGraph, linkSide } from "../links";
-import { at, line, type LookFrame, type PlaceLook, radialText, short, sum, TAU } from "./look";
+import { at, line, type LookFrame, type PlaceLook, screenOf, short, sum, TAU } from "./look";
+import { drawRadialNames, type RadialName } from "./radialNames";
 
 const NAMED = 11.5;
 const UNNAMED = 3.8;
@@ -99,8 +100,17 @@ export const placeLinkCircle: PlaceLook = (data, view) => {
         if (side) near.add(side.other);
         return side !== null;
       });
+      const isOnScreen = screenOf(context);
       const curve = (from: number, to: number) => {
         const [a, b] = [frame.nodes[from]!, frame.nodes[to]!];
+        // Une courbe reste entre ses bouts et ses deux points de contrôle.
+        const isSeen = isOnScreen(
+          Math.min(a.x, b.x, a.x * 0.38, b.x * 0.38) - 2 * thin,
+          Math.min(a.y, b.y, a.y * 0.38, b.y * 0.38) - 2 * thin,
+          Math.max(a.x, b.x, a.x * 0.38, b.x * 0.38) + 2 * thin,
+          Math.max(a.y, b.y, a.y * 0.38, b.y * 0.38) + 2 * thin,
+        );
+        if (!isSeen) return;
         const inside = (ring - 9) / ring;
         context.beginPath();
         context.moveTo(a.x * inside, a.y * inside);
@@ -132,6 +142,7 @@ export const placeLinkCircle: PlaceLook = (data, view) => {
         context.stroke();
       }
       const isReadable = scale > 0.45;
+      const names: RadialName[] = [];
       frame.nodes.forEach((node, index) => {
         const isNear = near.has(index) && !node.leaving;
         const isLinked = (node.degree ?? 0) > 0;
@@ -142,16 +153,27 @@ export const placeLinkCircle: PlaceLook = (data, view) => {
         context.lineWidth = isLinked ? 3.2 : 1.8;
         line(context, at(node.radius, node.angle), at(end, node.angle));
         if (!isReadable || node.leaving || !(isLinked || index === focus)) return;
-        context.fillStyle = isNear ? colors.foreground : colors.muted;
-        context.font = `${isNear ? 600 : 400} 10px ${fontFamily}`;
-        radialText(context, short(node.name, 27), end + 6, node.angle);
+        names.push({
+          text: short(node.name, 27),
+          font: `${isNear ? 600 : 400} 10px ${fontFamily}`,
+          color: isNear ? colors.foreground : colors.muted,
+          alpha: context.globalAlpha,
+          radius: end + 6,
+          angle: node.angle,
+        });
       });
-      context.fillStyle = colors.muted;
-      context.font = `400 10px ${fontFamily}`;
-      context.globalAlpha = 0.9 * part;
       if (isReadable)
         for (const { name, lone, loneAt } of groups)
-          if (lone >= LONE) radialText(context, `${name} · ${lone} not linked`, ring + 14, loneAt);
+          if (lone >= LONE)
+            names.push({
+              text: `${name} · ${lone} not linked`,
+              font: `400 10px ${fontFamily}`,
+              color: colors.muted,
+              alpha: 0.9 * part,
+              radius: ring + 14,
+              angle: loneAt,
+            });
+      drawRadialNames(frame, names);
       paintText(frame, focus);
     },
   };

@@ -27,6 +27,7 @@ import {
 import { linkSide } from "./links";
 import type { GraphLook } from "./looks/look";
 import { type GraphScene, moveScene, sceneOf } from "./motion";
+import { createTaken, textWidth } from "./names";
 import type { GraphEdge } from "./simulation";
 
 const HIT_SLOP = 10;
@@ -175,7 +176,7 @@ function placeLabels(
     if (!byLinks || scale > 0.5 || (node.degree ?? 0) >= 4 / scale || rank < 100)
       named.push({ node, index, x, y, rank });
   });
-  const taken: Array<[number, number, number, number]> = [];
+  const taken = createTaken(fontSize + 2);
   const labels: GraphLabel[] = [];
   for (const { node, index, x, y } of named.toSorted((a, b) => a.rank - b.rank)) {
     const lit = has(index, TRAIL);
@@ -185,9 +186,7 @@ function placeLabels(
     const edge = centered ? 0 : isLeft ? -radius - 5 : radius + 5;
     const top = centered ? radius + 11 : 0;
     // Le nom commence déjà dans un autre : inutile de le mesurer, c'est ce qui coûte.
-    const covers = (box: (typeof taken)[number]) =>
-      box[0] < x + edge && box[2] > x + edge && box[1] < y + top && box[3] > y + top;
-    if (!lit && taken.some(covers)) continue;
+    if (!lit && taken.covers(x + edge, y + top)) continue;
     const longest = lit || node.level === 0 ? 60 : 26;
     const name = node.name.length > longest ? `${node.name.slice(0, longest - 1)}…` : node.name;
     const text =
@@ -195,19 +194,16 @@ function placeLabels(
         ? `${name} · ${node.count.toLocaleString("en-US")}`
         : name;
     const font = `${node.level > 0 && node.kind !== "folder" ? 400 : 600} ${node.level === 0 ? 13 : fontSize}px ${fontFamily}`;
-    context.font = font;
-    const textWidth = context.measureText(text).width;
-    const left = centered ? -textWidth / 2 : isLeft ? edge - textWidth : edge;
-    const box: [number, number, number, number] = [
+    const width = textWidth(context, font, text);
+    const left = centered ? -width / 2 : isLeft ? edge - width : edge;
+    const box = [
       x + left - 2,
       y + top - fontSize / 2 - 1,
-      x + left + textWidth + 2,
+      x + left + width + 2,
       y + top + fontSize / 2 + 1,
-    ];
-    const overlaps = (other: (typeof taken)[number]) =>
-      box[0] < other[2] && box[2] > other[0] && box[1] < other[3] && box[3] > other[1];
-    if (!lit && taken.some(overlaps)) continue;
-    taken.push(box);
+    ] as const;
+    if (!lit && taken.overlaps(box)) continue;
+    taken.add(box);
     labels.push({ index, text, font, left, top });
   }
   return labels;
@@ -434,6 +430,7 @@ function drawLook(
   look: GraphLook,
   nodes: ReadonlyArray<GraphNode>,
   part: number,
+  isMoving: boolean,
   { focus, has }: Highlight,
   target: number,
   camera: GraphCamera,
@@ -450,6 +447,7 @@ function drawLook(
     scale,
     nodes,
     part,
+    isMoving,
     focus,
     isOn: (index) => focus === -1 || has(index, TRAIL | WITHIN | NEAR),
     isTrail: (index) => has(index, TRAIL),
@@ -487,11 +485,12 @@ function present(
     readonly isFixed: boolean;
     readonly shown: { current: Shown | null };
     readonly drawn: { current: GraphCamera };
+    readonly zooming: { readonly current: unknown };
   },
   look: GraphLook | undefined,
 ) {
   const { nodes, view } = picture;
-  const { folder, isFixed, shown, drawn } = state;
+  const { folder, isFixed, shown, drawn, zooming } = state;
   const now = performance.now();
   const last = shown.current;
   if (last?.nodes !== nodes) {
@@ -518,12 +517,25 @@ function present(
       frame = requestAnimationFrame(paint);
     } else shown.current = { nodes, scene: move ? sceneOf(nodes, folder) : scene };
     const placed = part < 1 ? scene.nodes : nodes;
+    const isMoving = part < 1 || zooming.current !== null;
+    const { target } = picture;
     if (look)
-      drawLook(context, colors, look, placed, eased, lit, picture.target, drawn.current, size);
+      drawLook(context, colors, look, placed, eased, isMoving, lit, target, drawn.current, size);
     else draw(context, colors, placed, picture, lit, labels, drawn.current, size);
   };
   paint(now);
   return () => cancelAnimationFrame(frame);
+}
+
+/** `_theme` : quand il change, les mêmes éléments ont d'autres couleurs. */
+function readColors(swatches: HTMLElement, _theme: unknown) {
+  const { getComputedStyle } = swatches.ownerDocument.defaultView!;
+  return Object.fromEntries(
+    Object.keys(COLOR_CLASSES).map((name, index) => [
+      name,
+      getComputedStyle(swatches.children[index]!).color,
+    ]),
+  ) as Colors;
 }
 
 export function GraphCanvas(props: {
@@ -557,7 +569,7 @@ export function GraphCanvas(props: {
   const [hovered, setHovered] = useState<string | null>(null);
   const view = useGraphView(pane);
   // Le canvas ne suit pas les couleurs du thème : il se redessine quand il change.
-  useTheme();
+  const theme = useTheme();
   const saved = useGraphCamera(pane);
   const camera = saved ?? (look ? fitReach(look.reach, size) : fitCamera(nodes, size));
   /** Le cadrage à l'écran : pendant un mouvement, pas encore `camera`. */
@@ -569,25 +581,37 @@ export function GraphCanvas(props: {
   const sides = focus ? edges.flatMap((edge) => linkSide(edge, focusIndex) ?? []) : [];
   const count = (side: "link" | "backlink") => sides.filter((entry) => entry[side]).length;
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dessine dans le canvas à chaque rendu, thème compris
+  const { folder } = pane;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- dessine dans le canvas quand l'image change, thème compris
   useLayoutEffect(() => {
     const canvas = canvasRef.current;
     const swatches = colorsRef.current;
     if (!canvas || !swatches || size.width === 0) return;
-    const { getComputedStyle } = canvas.ownerDocument.defaultView!;
-    const colors = Object.fromEntries(
-      Object.keys(COLOR_CLASSES).map((name, index) => [
-        name,
-        getComputedStyle(swatches.children[index]!).color,
-      ]),
-    ) as Colors;
+    const colors = readColors(swatches, theme);
     const context = canvas.getContext("2d");
     if (!context) return;
     const target = nodes.findIndex((node) => isAt(node, selected));
     const picture = { nodes, edges, view, hovered: focusIndex, target };
-    const state = { folder: pane.folder, isFixed: saved !== null, shown, drawn };
+    const state = { folder, isFixed: saved !== null, shown, drawn, zooming };
     return present(context, colors, picture, camera, size, state, look);
-  });
+  }, [
+    nodes,
+    edges,
+    view,
+    focusIndex,
+    selected,
+    camera,
+    size,
+    saved,
+    look,
+    folder,
+    theme,
+    canvasRef,
+    colorsRef,
+    shown,
+    drawn,
+    zooming,
+  ]);
 
   const onResize = useRef<(next: typeof size) => void>(setSize);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- la mesure du panneau arrive hors de React et part du dernier cadrage
@@ -615,7 +639,11 @@ export function GraphCanvas(props: {
   };
   const glide = (time: number) => {
     const goal = zooming.current;
-    if (!goal) return;
+    if (!goal) {
+      // Arrêté en route par un clic : une dernière image, au net.
+      if (canvasRef.current) setCamera({ ...drawn.current });
+      return;
+    }
     const from = drawn.current;
     const left = Math.log(goal.scale / from.scale);
     const isDone = Math.abs(left) < 0.002;
@@ -669,7 +697,7 @@ export function GraphCanvas(props: {
       zooming.current = null;
       canvas.removeEventListener("wheel", listener);
     };
-  }, [canvasRef]);
+  }, [canvasRef, zooming]);
 
   const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
     const current = drag.current;

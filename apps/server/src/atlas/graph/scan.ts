@@ -60,7 +60,6 @@ export async function scanFolder(
   const isNewFolder = linkedFolders(root);
 
   const read = async (folderPath: string, folder: OpenFolder) => {
-    const inside = NodePath.relative(root, folderPath).replaceAll("\\", "/");
     const children = await NodeFSP.readdir(folderPath, { withFileTypes: true }).catch((error) => {
       if (folder === tree) throw error;
       unreadable += 1;
@@ -69,7 +68,13 @@ export async function scanFolder(
     const next: Array<[string, OpenFolder]> = [];
     for (const child of children) {
       // Un dossier, ou un fichier dans un worktree.
-      if (child.name === ".git" && inside !== "") repos.push(inside);
+      if (child.name === ".git" && folder !== tree)
+        repos.push(NodePath.relative(root, folderPath).replaceAll("\\", "/"));
+      if (child.isFile()) {
+        folder[2].push(child.name);
+        entries += 1;
+        continue;
+      }
       const path = NodePath.join(folderPath, child.name);
       if (child.isDirectory() || (child.isSymbolicLink() && (await isNewFolder(path)))) {
         if (TECHNICAL_FOLDERS.has(child.name.toLowerCase())) {
@@ -79,12 +84,8 @@ export async function scanFolder(
         const sub: OpenFolder = [child.name, [], []];
         folder[1].push(sub);
         next.push([path, sub]);
-      } else if (child.isFile()) {
-        folder[2].push(child.name);
-      } else {
-        continue;
+        entries += 1;
       }
-      entries += 1;
     }
     return next;
   };
@@ -95,7 +96,13 @@ export async function scanFolder(
     const found = await Promise.all(batch.map(([path, folder]) => read(path, folder)));
     level.push(...found.flat());
   }
-  return { tree, hidden: [...hidden].sort(), repos, unreadable, truncated: level.length > 0 };
+  return {
+    tree,
+    hidden: [...hidden].sort(),
+    repos: repos.sort(),
+    unreadable,
+    truncated: level.length > 0,
+  };
 }
 
 /** Les dossiers seuls, sur `levels` niveaux ; ceux dont le nom commence par un point n'y sont pas. */

@@ -2,6 +2,7 @@
 // [Atlas] A35 : routes du panneau Graph. Lire un dossier et ses liens, lister les dossiers du haut, attendre qu'un
 // markdown change, trouver où mène un lien, ouvrir un fichier dans son logiciel.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import {
@@ -18,6 +19,7 @@ import * as Option from "effect/Option";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import { authenticateRawRouteWithScope } from "../../http.ts";
+import { matchesIfNoneMatch } from "../../httpConditional.ts";
 import { requestUrl } from "../../requestUrl.ts";
 import { findLinked, readLinks, watchMarkdown } from "./links.ts";
 import { listFolders, scanFolder } from "./scan.ts";
@@ -48,10 +50,14 @@ const scanRoute = HttpRouter.add(
     yield* authenticateRawRouteWithScope(AuthFilesystemReadScope);
     const path = yield* absolutePathParam;
     if (path === null) return HttpServerResponse.empty({ status: 400 });
+    const known = yield* searchParam("known");
     const body = yield* Effect.promise(() => scanJson(path));
-    return body === null
-      ? HttpServerResponse.empty({ status: 404 })
-      : HttpServerResponse.text(body, { contentType: "application/json" });
+    if (body === null) return HttpServerResponse.empty({ status: 404 });
+    // Le graphe donne la version qu'il montre : rien n'a changé, rien à renvoyer.
+    const etag = `"${NodeCrypto.hash("sha1", body)}"`;
+    return matchesIfNoneMatch(known, etag)
+      ? HttpServerResponse.empty({ status: 204 })
+      : HttpServerResponse.text(body, { contentType: "application/json", headers: { etag } });
   }),
 );
 

@@ -21,16 +21,27 @@ interface Move {
 }
 const CENTER: Place = { x: 0, y: 0 };
 
-export const sceneOf = (nodes: ReadonlyArray<GraphNode>, folder: string): GraphScene => ({
-  nodes,
-  keyOf: ({ kind, path }) => `${kind}:${fullPath(folder, path)}`,
-});
+export function sceneOf(nodes: ReadonlyArray<GraphNode>, folder: string): GraphScene {
+  const base = fullPath(folder, "");
+  return { nodes, keyOf: ({ kind, path }) => `${kind}:${fullPath(base, path)}` };
+}
 
 /**
  * De la scène d'avant à la suivante ; null : rien ne bouge. Les nœuds de `after` gardent leur numéro, ceux qui partent
  * viennent ensuite. `moveTo` : de 0, le départ, à 1, l'arrivée.
  */
 export function moveScene(before: GraphScene, after: GraphScene) {
+  // Un clic ou une relecture refait les nœuds sans les bouger : le cas de loin le plus fréquent.
+  const isSame = (node: GraphNode, index: number) => {
+    const old = before.nodes[index]!;
+    return (
+      old.x === node.x &&
+      old.y === node.y &&
+      (old.alpha ?? 1) === 1 &&
+      before.keyOf(old) === after.keyOf(node)
+    );
+  };
+  if (before.nodes.length === after.nodes.length && after.nodes.every(isSame)) return null;
   const known = new Map(before.nodes.map((node) => [before.keyOf(node), node]));
   const moves = new Map<string, Move>();
   const keys = new Map<GraphNode, string>();

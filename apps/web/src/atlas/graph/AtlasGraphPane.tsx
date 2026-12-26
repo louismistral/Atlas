@@ -6,10 +6,10 @@ import {
   scopedThreadKey,
   scopeProjectRef,
 } from "@t3tools/client-runtime/environment";
-import { deriveWorkspaceMutationId } from "@t3tools/client-runtime/state/threads";
 import { EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { useNavigate } from "@tanstack/react-router";
+import { Atom } from "effect/reactivity";
 import { ArrowLeftIcon, ArrowRightIcon, WaypointsIcon } from "lucide-react";
 import {
   type CSSProperties,
@@ -50,13 +50,10 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "../../rightPanelStore";
-import {
-  useProjects,
-  useQuietThreadVisibleTurnItems,
-  useThreadCheckpointSummaries,
-} from "../../state/entities";
+import { useProjects } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
+import { environmentThreadDetails } from "../../state/threads";
 import {
   AtlasPaneButtons,
   InTopBar,
@@ -96,6 +93,9 @@ import { LinksCanvas } from "./LinksCanvas";
 const LookCanvas = lazy(() => import("./looks/LookCanvas"));
 
 const NO_ENVIRONMENT = EnvironmentId.make("none");
+const NO_MUTATION = Atom.make<string | null>(null);
+/** À part : le compilateur de React garde la liste d'un rendu à l'autre, et le graphe ne se refait pas. */
+const useProjectRoots = () => useProjects().map((project) => project.workspaceRoot);
 const nothing = () => undefined;
 
 /** Un graphe dans une zone de la fenêtre : mêmes boutons et même panneau latéral qu'une session. */
@@ -105,20 +105,18 @@ export default function AtlasGraphPane(
     readonly active: boolean;
   },
 ) {
-  const { folder, active } = props;
-  const pane: GraphPane = { id: props.id, folder };
+  const { id, folder, active } = props;
   const environmentId = usePrimaryEnvironmentId();
   const single = use(TopBarContext) === undefined;
   const { thread, draft } = useGraphStore((state) => state.lastSession);
-  const mutationId = deriveWorkspaceMutationId(
-    useQuietThreadVisibleTurnItems(thread),
-    useThreadCheckpointSummaries(thread).at(-1)?.completedAt ?? null,
+  const mutationId = useAtomValue(
+    thread === null ? NO_MUTATION : environmentThreadDetails.workspaceMutationIdAtom(thread),
   );
   // Le panneau latéral de T3, avec ses onglets. Ses fichiers partent du plus haut dossier : ils restent ouverts
   // quand le centre du graphe change.
-  const projects = useProjects().map((project) => project.workspaceRoot);
+  const projects = useProjectRoots();
   const top = topFolder(folder, projects);
-  const panelRef = graphPanelRef(environmentId ?? NO_ENVIRONMENT, pane.id, top);
+  const panelRef = graphPanelRef(environmentId ?? NO_ENVIRONMENT, id, top);
   const panel = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, panelRef),
   );
@@ -217,7 +215,7 @@ export default function AtlasGraphPane(
             {/* Relu à l'ouverture, au retour sur la fenêtre et après chaque modification de l'agent. */}
             <ReadFolder key={mutationId} root={folder} up={parentFolder(folder, projects)} />
             <GraphOfFolder
-              pane={{ id: pane.id, folder: center }}
+              pane={{ id, folder: center }}
               up={parentFolder(center, projects)}
               top={top}
               panelRef={panelRef}
@@ -230,7 +228,7 @@ export default function AtlasGraphPane(
       {shown === null ? null : (
         <GraphFiles
           key={top}
-          pane={pane}
+          pane={{ id, folder }}
           root={top}
           panelRef={panelRef}
           surfaces={panel.surfaces}

@@ -28,6 +28,7 @@ import {
   setGraphCamera,
   setGraphFilters,
   updateGraphView,
+  useGraphCameras,
   useGraphStore,
 } from "./graphStore";
 import { folderEdges, followLinks, linkGraph, linkSide, missingFile, readScan } from "./links";
@@ -630,7 +631,7 @@ it("les réglages, les bulles et le cadrage sont au graphe, pas au dossier", () 
   // Le même graphe, sur un autre dossier.
   updateGraphView({ ...a, folder: "C:\\x\\sub" });
   expect(state("a")).toMatchObject({ families: ["assets"], depth: 2 });
-  expect(useGraphStore.getState().cameras).toEqual({ a: { x: 1, y: 2, scale: 3 } });
+  expect(useGraphCameras.getState()).toEqual({ a: { x: 1, y: 2, scale: 3 } });
   // Une bulle dépliée le reste, vue depuis le dossier du dessus ou depuis elle-même.
   const scan = readScan(
     { ...EMPTY_SCAN, tree: ["x", [["sub", [], names(100, ".png")]], []] },

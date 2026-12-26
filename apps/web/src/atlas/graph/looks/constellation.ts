@@ -10,6 +10,7 @@ import {
   folderNode,
   line,
   type PlaceLook,
+  screenOf,
   sum,
   TAU,
 } from "./look";
@@ -112,9 +113,15 @@ export const placeConstellation: PlaceLook = (data, view) => {
     paint: (frame) => {
       const { context, colors, scale, focus, isOn, isTrail } = frame;
       const isLit = focus !== -1;
+      const isOnScreen = screenOf(context);
       context.fillStyle = colors.foreground;
       frame.nodes.forEach((node, index) => {
-        if (node.kind !== "file") return;
+        const room = grainOf(node) + 3;
+        if (
+          node.kind !== "file" ||
+          !isOnScreen(node.x - room, node.y - room, node.x + room, node.y + room)
+        )
+          return;
         context.globalAlpha =
           (node.family === "notes" ? 1 : 0.5) * (isOn(index) ? 1 : 0.16) * (node.alpha ?? 1);
         disc(context, [node.x, node.y], grainOf(node) + (index === focus ? 1.5 : 0));

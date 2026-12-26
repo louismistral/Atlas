@@ -4,6 +4,7 @@ import type { GraphFile, SortedFolder } from "../families";
 import { familyRank, type FileFilters, type GraphNode, isShown } from "../graph";
 import type { Colors } from "../GraphCanvas";
 import type { GraphData } from "../links";
+import { createTaken, textWidth } from "../names";
 import type { GraphEdge } from "../simulation";
 
 /** Une image à dessiner, en unités du graphe : le zoom et le décalage sont déjà dans `context`. */
@@ -16,6 +17,8 @@ export interface LookFrame {
   readonly nodes: ReadonlyArray<GraphNode>;
   /** Où en est le mouvement, de 0 à 1. */
   readonly part: number;
+  /** Une image d'un zoom ou d'un mouvement : une autre suit tout de suite. */
+  readonly isMoving: boolean;
   /** Numéro du nœud mis en avant ; -1 : aucun. */
   readonly focus: number;
   /** Rien n'est mis en avant, ou ce nœud lui est lié. */
@@ -155,23 +158,6 @@ export function branch(
   context.bezierCurveTo(...at(middle, fromAngle), ...at(middle, toAngle), ...at(toRadius, toAngle));
   context.stroke();
 }
-/** Un nom le long d'un rayon, toujours lisible à l'endroit ; `outward` : il commence au bord et s'éloigne. */
-export function radialText(
-  context: CanvasRenderingContext2D,
-  text: string,
-  radius: number,
-  angle: number,
-  outward = true,
-) {
-  const isFlipped = Math.cos(angle) < 0;
-  context.save();
-  context.translate(...at(radius, angle));
-  context.rotate(isFlipped ? angle + Math.PI : angle);
-  context.textBaseline = "middle";
-  context.textAlign = isFlipped === outward ? "right" : "left";
-  context.fillText(text, 0, 0);
-  context.restore();
-}
 /** Le centre dit ce qui est mis en avant, sinon le dossier entier. */
 export function centerText({ context, colors, fontFamily, nodes, focus }: LookFrame, y = 0) {
   const node = nodes[focus] ?? nodes[0]!;
@@ -193,6 +179,15 @@ export function centerText({ context, colors, fontFamily, nodes, focus }: LookFr
   write("files", 27, "400 11px", colors.muted);
 }
 
+/** Dit si une boîte, en unités du graphe, touche l'écran. */
+export function screenOf(context: CanvasRenderingContext2D) {
+  const { a, d, e, f } = context.getTransform();
+  const { width, height } = context.canvas;
+  const [left, top, right, bottom] = [-e / a, -f / d, (width - e) / a, (height - f) / d];
+  return (fromX: number, fromY: number, toX: number, toY: number) =>
+    toX > left && fromX < right && toY > top && fromY < bottom;
+}
+
 /** Écrit les noms qui tiennent sans se chevaucher, les premiers d'abord ; zoomer en montre d'autres. */
 export function drawNames(
   { context, colors, fontFamily, scale }: LookFrame,
@@ -207,7 +202,8 @@ export function drawNames(
   }>,
 ) {
   const height = Math.max(11, 10 / scale);
-  const taken: Array<readonly [number, number, number, number]> = [];
+  const isOnScreen = screenOf(context);
+  const taken = createTaken(height * 1.2);
   context.textBaseline = "middle";
   context.textAlign = "left";
   context.strokeStyle = colors.background;
@@ -215,12 +211,9 @@ export function drawNames(
   for (const { node, text, size, side, bold, alpha } of names) {
     const gap = 4 / scale;
     const middle = side === "under" ? node.y + size + gap + height / 2 : node.y;
-    if (
-      taken.some((box) => box[0] < node.x && box[2] > node.x && box[1] < middle && box[3] > middle)
-    )
-      continue;
-    context.font = `${bold ? 600 : 400} ${height}px ${fontFamily}`;
-    const width = context.measureText(text).width;
+    if (taken.covers(node.x, middle)) continue;
+    const font = `${bold ? 600 : 400} ${height}px ${fontFamily}`;
+    const width = textWidth(context, font, text);
     const left =
       side === "under"
         ? node.x - width / 2
@@ -228,13 +221,11 @@ export function drawNames(
           ? node.x - size - gap - width
           : node.x + size + gap;
     const box = [left, middle - height * 0.6, left + width, middle + height * 0.6] as const;
-    if (
-      taken.some(
-        (other) => box[0] < other[2] && box[2] > other[0] && box[1] < other[3] && box[3] > other[1],
-      )
-    )
-      continue;
-    taken.push(box);
+    if (taken.overlaps(box)) continue;
+    taken.add(box);
+    // Hors de l'écran, un nom garde sa place mais ne se dessine pas.
+    if (!isOnScreen(box[0] - height, box[1] - height, box[2] + height, box[3] + height)) continue;
+    context.font = font;
     context.globalAlpha = alpha;
     context.strokeText(text, left, middle);
     context.fillStyle = bold ? colors.foreground : colors.muted;
