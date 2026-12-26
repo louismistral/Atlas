@@ -652,23 +652,24 @@ export function GraphCanvas(props: {
   };
 
   const onWheel = useRef<(event: WheelEvent) => void>(() => undefined);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- écoute la molette sans mode passif : React ne peut pas bloquer le défilement
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- la molette part du dernier cadrage
   useLayoutEffect(() => {
     onWheel.current = (event) => {
       event.preventDefault();
       zoom(Math.exp(-event.deltaY * (event.ctrlKey ? 0.01 : 0.0015)), offset(event));
     };
   });
-  const listenToWheel = (canvas: HTMLCanvasElement | null) => {
-    canvasRef.current = canvas;
-    if (!canvas) return;
+  // Une seule fois : retirée et remise à chaque image, l'écoute annulerait le zoom en cours.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- écoute la molette sans mode passif : React ne peut pas bloquer le défilement
+  useLayoutEffect(() => {
+    const canvas = canvasRef.current!;
     const listener = (event: WheelEvent) => onWheel.current(event);
     canvas.addEventListener("wheel", listener, { passive: false });
     return () => {
       zooming.current = null;
       canvas.removeEventListener("wheel", listener);
     };
-  };
+  }, [canvasRef]);
 
   const onPointerMove = (event: PointerEvent<HTMLCanvasElement>) => {
     const current = drag.current;
@@ -736,7 +737,7 @@ export function GraphCanvas(props: {
         ))}
       </div>
       <canvas
-        ref={listenToWheel}
+        ref={canvasRef}
         role="img"
         aria-label="Graph of the folder. The Files panel lists the same files."
         className="absolute inset-0 size-full touch-none"
