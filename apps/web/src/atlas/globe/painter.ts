@@ -40,8 +40,8 @@ export interface Texture<Data extends Uint8Array | Uint32Array> {
   readonly height: number;
   readonly data: Data;
 }
-/** Nombres par trait dans `Scene.marks` : a, b (points), couleur en a, couleur en b, épaisseur. */
-const MARK = 15;
+/** Nombres par trait dans `Scene.marks` : a, b (points), couleur en a, couleur en b, épaisseur en a, en b. */
+const MARK = 16;
 /** Points par ligne dans la texture des contours. */
 const POINTS = 1024;
 /** Zones par ligne dans la texture des zones. */
@@ -68,13 +68,16 @@ float wave(vec3 p) {
   return uWaveStrength * (behind < 0. ? exp(-behind * behind * 40.) : .5 + .5 * exp(-behind * behind * 1.5));
 }
 `;
-/** Un trait à bouts ronds, adouci d'un demi-pixel de chaque côté. */
-const stroke = (hide: string) => `in vec2 v; flat in float len, radius; in vec4 k; out vec4 color;
+/** Un trait à bouts ronds, adouci d'un demi-pixel de chaque côté ; `radius` : ses rayons aux deux bouts. */
+const stroke = (
+  hide: string,
+) => `in vec2 v; flat in float len; flat in vec2 radius; in vec4 k; out vec4 color;
 uniform float uRatio;
 void main() {
   ${hide}
-  float d = length(vec2(max(max(-v.x, v.x - len), 0.), v.y));
-  color = k * clamp(radius + .5 - d, 0., 1.) * uLight;
+  // Le calcul est fait en pixels de l'écran : la perspective de la carte graphique tordrait un trait large.
+  vec2 q = v * gl_FragCoord.w; float along = clamp(q.x, 0., len);
+  color = k * clamp(mix(radius.x, radius.y, along / max(len, 1e-3)) + .5 - length(q - vec2(along, 0.)), 0., 1.) * uLight;
 }`;
 /** Derrière la Terre : plus loin que le point où le regard touche la boule. */
 const HIDDEN = `vec2 at = (gl_FragCoord.xy / uRatio - uSize * .5 * (1. + uCenter)) / uFocal;
@@ -143,7 +146,7 @@ void main() {
   // pour la carte graphique qu'un petit objet répété par segment, comme les traits ci-dessous.
   border: [
     `uniform sampler2D uPoints; uniform vec4 uColor; uniform float uWidth;
-out vec2 v; flat out float len, radius; out vec4 k;
+out vec2 v; flat out float len; flat out vec2 radius; out vec4 k;
 void main() {
   int i = gl_VertexID / 4; vec2 corner = vec2(gl_VertexID & 1, float(gl_VertexID & 2) - 1.);
   vec3 a = texelFetch(uPoints, ivec2(i % ${POINTS}, i / ${POINTS}), 0).xyz; i += 1;
@@ -155,11 +158,11 @@ void main() {
   vec2 from = A.xy * 1.001 / A.z, to = B.xy * 1.001 / B.z, along = to - from;
   len = length(along); along = len > 1e-3 ? along / len : vec2(1., 0.);
   vec3 q = mix(qa, qb, corner.x); float hit = wave(mix(a, b, corner.x));
-  radius = (uWidth + hit * 1.2) * .5;
-  float reach = radius + .5; vec2 at = mix(from, to, corner.x) + along * (corner.x * 2. - 1.) * reach + vec2(-along.y, along.x) * corner.y * reach;
-  v = vec2(corner.x * len + (corner.x * 2. - 1.) * reach, corner.y * reach);
-  k = mix(uColor, vec4(RED, 1.), hit) * smoothstep(0., .1, facing(q));
+  radius = vec2((uWidth + hit * 1.2) * .5);
+  float reach = radius.x + .5; vec2 at = mix(from, to, corner.x) + along * (corner.x * 2. - 1.) * reach + vec2(-along.y, along.x) * corner.y * reach;
   float w = mix(A.z, B.z, corner.x);
+  v = vec2(corner.x * len + (corner.x * 2. - 1.) * reach, corner.y * reach) * w;
+  k = mix(uColor, vec4(RED, 1.), hit) * smoothstep(0., .1, facing(q));
   gl_Position = vec4((at * 2. / uSize + uCenter) * w, 0., w);
 }`,
     stroke(""),
@@ -175,15 +178,15 @@ void main() {
 void main() { color = vec4(clamp((y - uFade.x) / (uFade.y - uFade.x), 0., 1.)); }`,
   ],
   line: [
-    `in vec2 corner; in vec3 a, b; in vec4 colorA, colorB; in float width;
-out vec2 v; flat out float len, radius; out vec4 k;
+    `in vec2 corner; in vec3 a, b; in vec4 colorA, colorB; in vec2 widths;
+out vec2 v; flat out float len; flat out vec2 radius; out vec4 k;
 void main() {
   vec4 A = place(a), B = place(b); vec2 half_ = uSize * .5, from = A.xy / A.w * half_, to = B.xy / B.w * half_, along = to - from;
   len = length(along); along = len > 1e-3 ? along / len : vec2(1., 0.);
-  radius = width * .5;
-  float reach = radius + 1.; vec2 at = mix(from, to, corner.x) + along * (corner.x * 2. - 1.) * reach + vec2(-along.y, along.x) * corner.y * reach;
+  radius = widths * .5;
+  float reach = max(radius.x, radius.y) + 1.; vec2 at = mix(from, to, corner.x) + along * (corner.x * 2. - 1.) * reach + vec2(-along.y, along.x) * corner.y * reach;
   vec4 P = mix(A, B, corner.x);
-  v = vec2(corner.x * len + (corner.x * 2. - 1.) * reach, corner.y * reach);
+  v = vec2(corner.x * len + (corner.x * 2. - 1.) * reach, corner.y * reach) * P.w;
   k = mix(colorA, colorB, corner.x);
   gl_Position = vec4(at / half_ * P.w, 0., P.w);
 }`,
@@ -317,7 +320,7 @@ export function createPainter(canvas: HTMLCanvasElement, world: World): Painter 
     read(line.attribute("b"), 3, MARK, 3, 1);
     read(line.attribute("colorA"), 4, MARK, 6, 1);
     read(line.attribute("colorB"), 4, MARK, 10, 1);
-    read(line.attribute("width"), 1, MARK, 14, 1);
+    read(line.attribute("widths"), 2, MARK, 14, 1);
   });
   const texture = <Data extends Uint8Array | Uint32Array>(
     width: number,

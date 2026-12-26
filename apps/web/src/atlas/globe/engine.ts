@@ -118,6 +118,10 @@ export const FULL_DATE: Intl.DateTimeFormatOptions = {
 };
 const PINK: Rgb = [0.95, 0.56, 0.68];
 const WHITE: Rgb = [1, 1, 1];
+/** Le cœur du faisceau, presque blanc. */
+const GLOW: Rgb = [1, 0.9, 0.886];
+/** Le faisceau du jour même monte plus haut que la barre qui le remplacera le lendemain. */
+const BEAM = 1.75;
 const SPIN_MS = 180_000;
 const SPIN_FRAME_MS = 44;
 const PLAY_DAYS_PER_S = 8;
@@ -166,6 +170,8 @@ interface Spike extends Cluster {
   from: { readonly p: Vec; readonly height: number } | null;
   readonly since: number;
   height: number;
+  /** Jusqu'où il se dessine : sa hauteur, ou celle de son faisceau. */
+  top: number;
   at: Vec;
   /** Les commandes déjà passées à la date affichée. */
   count: number;
@@ -502,20 +508,30 @@ export function createEngine(
     spikes = clusters.map((cluster): Spike => {
       const old = before.get(cluster.orders[0]!.key);
       const from = old ? { p: old.at, height: old.height } : null;
-      return { ...cluster, from, since: t, height: old?.height ?? 0, at: cluster.p, count: 0 };
+      return {
+        ...cluster,
+        from,
+        since: t,
+        height: old?.height ?? 0,
+        top: 0,
+        at: cluster.p,
+        count: 0,
+      };
     });
   };
 
   const buildMarks = (t: number, grow: number, ink: Rgb) => {
     const marks: number[] = [];
-    const line = (a: Vec, b: Vec, from: number[], to: number[], width: number) =>
-      marks.push(...a, ...b, ...from, ...to, width);
+    const line = (a: Vec, b: Vec, from: number[], to: number[], width: number, end = width) =>
+      marks.push(...a, ...b, ...from, ...to, width, end);
     const shrink = Math.min(1.1, camera.alt / HOME.alt) ** 0.9;
     const lasts = life();
-    /** Sans baisse, chaque commande a sa hauteur, sans jamais passer derrière la caméra. */
+    /** Au-delà, un trait passerait derrière la caméra. */
+    const ceiling = 0.8 * camera.alt;
+    /** Sans baisse, chaque commande a sa hauteur. */
     const heightOf = (sum: number) =>
       lasts === Infinity
-        ? Math.min(0.8 * camera.alt, sum * shrink * BAR_UNIT * (options?.barHeight ?? 1))
+        ? Math.min(ceiling, sum * shrink * BAR_UNIT * (options?.barHeight ?? 1))
         : 0.4 * shrink * (sum / highestSum) ** 0.65;
     for (const spike of spikes) {
       let [sum, heat, newest] = [0, 0, 0];
@@ -530,7 +546,7 @@ export function createEngine(
         heat = Math.max(heat, hit?.heat ?? 0);
       }
       if (spike.count === 0) {
-        spike.height = 0;
+        spike.height = spike.top = 0;
         continue;
       }
       const goal = heightOf(sum) * grow;
@@ -542,11 +558,17 @@ export function createEngine(
       spike.height = from ? from.height + (goal - from.height) * ease : goal;
       const color = mix(mix(PINK, RED, freshness(day - newest, lasts)), WHITE, heat * 0.6);
       const base = scale(spike.at, 1.0015);
-      // Le point reste à sa place quand le trait a fini de descendre.
-      const dot = inked(color, (sum > 0 ? 0.95 : 0.42) * grow);
-      line(base, base, dot, dot, sum > 0 ? 4.2 : 2.6);
-      if (spike.height > 1e-4)
-        line(base, scale(spike.at, 1 + spike.height), inked(color, 0.55), inked(color, 1), 2.2);
+      // Le point reste, à la même taille, quand le trait a fini de descendre.
+      const dot = inked(color, 0.95 * grow);
+      line(base, base, dot, dot, 4.2);
+      // En lecture, un jour passe trop vite : le faisceau ne ferait que clignoter.
+      const isToday = Math.floor(newest) === Math.floor(day) && !isPlaying;
+      spike.top = isToday ? Math.min(ceiling, spike.height * BEAM) : spike.height;
+      const upTo = (part: number) => scale(spike.at, 1 + spike.top * part);
+      if (isToday) {
+        line(base, upTo(1), inked(RED, 0.8 * grow), inked(RED, 0), 5, 18);
+        line(base, upTo(0.8), inked(GLOW, grow), inked(RED, 0), 1.8);
+      } else if (spike.height > 1e-4) line(base, upTo(1), inked(color, 0.55), inked(color, 1), 2.2);
       if (aim !== null && spike.orders.includes(aim.order)) {
         // Ce qu'un clic ouvrira : sa part de la barre, ou son point, s'allume.
         const [low, high] = [aim.from, aim.to].map((part) =>
@@ -583,7 +605,15 @@ export function createEngine(
   /** Pendant que le globe tourne, ses traits ne changent pas : ils ne se refont qu'au besoin. */
   const marksAt = (t: number, grow: number, { css, ink }: Theme) => {
     const isMoving = grow < 1 || strikes.size > 0 || spikes.some(({ from }) => from !== null);
-    const kept = [spikesKey, camera.alt, day.toFixed(3), css, options?.barHeight, aim?.order.key];
+    const kept = [
+      spikesKey,
+      camera.alt,
+      day.toFixed(3),
+      css,
+      options?.barHeight,
+      aim?.order.key,
+      isPlaying,
+    ];
     const key = isMoving ? "" : kept.join();
     if (isMoving || key !== marksKey) marks = buildMarks(t, grow, ink);
     marksKey = key;
@@ -785,12 +815,13 @@ export function createEngine(
       if (spike.count === 0) continue;
       const foot = toScreen(camera, lens(), spike.at);
       if (!foot.isFront) continue;
-      const tip = toScreen(camera, lens(), scale(spike.at, 1 + spike.height));
+      const tip = toScreen(camera, lens(), scale(spike.at, 1 + spike.top));
       const [dx, dy] = [tip.x - foot.x, tip.y - foot.y];
       const along = ((x - foot.x) * dx + (y - foot.y) * dy) / (dx * dx + dy * dy || 1);
       const part = clamp(along, 0, 1);
       const distance = Math.hypot(foot.x + part * dx - x, foot.y + part * dy - y);
-      if (distance < gap) [nearest, gap, reached] = [spike, distance, part];
+      if (distance < gap)
+        [nearest, gap, reached] = [spike, distance, (part * spike.top) / (spike.height || 1)];
     }
     if (nearest) {
       const seen = nearest.orders.slice(0, nearest.count);
