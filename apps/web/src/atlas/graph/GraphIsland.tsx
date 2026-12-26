@@ -227,19 +227,26 @@ function LookMenu({ pane, menu }: Omit<MenuProps, "scan">) {
       </SharedTooltipTrigger>
       <MenuPopup side="top" sideOffset={8}>
         <MenuRadioGroup value={look ?? null}>
-          {GRAPH_LOOKS.map(({ id, mode, label: name }) => (
-            <MenuRadioItem
+          {GRAPH_LOOKS.map(({ id, mode, label: name, hint }) => (
+            <SharedTooltipTrigger
               key={id}
-              value={id}
-              closeOnClick
-              onClick={() => {
-                // Chaque style a sa propre étendue : le cadrage repart de zéro.
-                setGraphCamera(pane, null);
-                setGraphFilters(pane, { look: id, mode });
-              }}
+              side="right"
+              sideOffset={10}
+              label={<span className="block max-w-60">{hint}</span>}
+              render={
+                <MenuRadioItem
+                  value={id}
+                  closeOnClick
+                  onClick={() => {
+                    // Chaque style a sa propre étendue : le cadrage repart de zéro.
+                    setGraphCamera(pane, null);
+                    setGraphFilters(pane, { look: id, mode });
+                  }}
+                />
+              }
             >
               {name}
-            </MenuRadioItem>
+            </SharedTooltipTrigger>
           ))}
         </MenuRadioGroup>
       </MenuPopup>
