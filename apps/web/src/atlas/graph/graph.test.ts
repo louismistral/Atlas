@@ -50,7 +50,7 @@ import { placeWheel } from "./looks/wheel";
 import { highlight } from "./picture";
 import { placeQuietNames, quietLength, quietNameAt } from "./quiet";
 import { createSimulation } from "./simulation";
-import { filesRead, splitThread, weighContext } from "./thread";
+import { filesRead, layoutThread, placeSlices, weighThread } from "./thread";
 import { birthsOf, createPast, firstCited, readDays } from "./time";
 import { formatTokens } from "./tokens";
 import { type Trail, visit } from "./trail";
@@ -865,20 +865,61 @@ it("By thread : chaque lecture à sa place, ce qui précède un compactage est s
   const files = filesRead(entries);
   expect(files.size).toBe(3);
   const view = DEFAULT_GRAPH_FILTERS.thread;
-  const names = (sections: ReturnType<typeof splitThread>) =>
-    sections.map(({ rows, end }) => [end !== null, ...rows.map(({ file }) => file.name)]);
-  expect(names(splitThread(entries, files, view))).toEqual([
-    [true, "CLAUDE.md", "a.ts"],
-    [false, "CLAUDE.md", "a.ts", "b.ts"],
+  const lines = (over: Partial<typeof view> = {}) =>
+    layoutThread(entries, files, { ...view, ...over }).items.map((item) =>
+      item.kind === "read" ? `${item.isOut ? "out" : "in"} ${item.file.name}` : item.kind,
+    );
+  expect(lines()).toEqual([
+    "out CLAUDE.md",
+    "out a.ts",
+    "edge",
+    "in CLAUDE.md",
+    "in a.ts",
+    "in b.ts",
   ]);
-  expect(names(splitThread(entries, files, { ...view, families: ["notes"] }))).toEqual([
-    [true, "CLAUDE.md"],
-    [false, "CLAUDE.md"],
+  expect(lines({ families: ["notes"] })).toEqual(["out CLAUDE.md", "edge", "in CLAUDE.md"]);
+  const { items, height } = layoutThread([...entries, entries[2]!], files, view);
+  expect(items.map(({ kind }) => kind)).toEqual([
+    "read",
+    "read",
+    "cut",
+    "read",
+    "read",
+    "read",
+    "edge",
   ]);
-  expect(weighContext(entries, files)).toEqual([
-    ["code", 25],
-    ["notes", 10],
+  // Mises bout à bout, les hauteurs font la liste.
+  expect(items[0]!.fromEnd).toBe(height);
+  for (const [index, item] of items.entries())
+    expect(item.fromEnd - item.height).toBe(items[index + 1]?.fromEnd ?? 0);
+});
+
+it("la roue : dedans et dehors séparés, avec ce que les fichiers n'expliquent pas", () => {
+  const read = (path: string, tokens: number) => ({ path, at: 0, tokens, full: tokens });
+  const before = [read("C:/p/a.md", 100), { at: 1, before: 900, after: 300 }];
+  const entries = [...before, read("C:/p/a.md", 10), read("C:/p/a.ts", 25), read("C:/p/a.ts", 5)];
+  const { inside, outside, used, dropped } = weighThread(entries, filesRead(entries), 340);
+  expect(inside).toEqual([
+    { id: "code", tokens: 30, files: 1 },
+    { id: "notes", tokens: 10, files: 1 },
+    { id: "rest", tokens: 300, files: 0 },
   ]);
+  expect(outside.map(({ id, tokens }) => [id, tokens])).toEqual([
+    ["notes", 100],
+    ["rest", 500],
+  ]);
+  expect([used, dropped]).toEqual([340, 600]);
+
+  const slices = placeSlices(inside, outside);
+  const turn = (isOut: boolean) =>
+    slices.filter((slice) => slice.isOut === isOut).reduce((sum, { length }) => sum + length, 0);
+  expect([turn(false), turn(true)]).toEqual([180, 180]);
+  // Les deux moitiés partent du haut : la plus lourde famille y est, de chaque côté.
+  expect(slices[0]).toMatchObject({ key: "in-code", start: 0 });
+  expect(slices[3]!.start + slices[3]!.length).toBe(360);
+  // Rien n'est encore sorti : un seul tour.
+  const alone = placeSlices(inside, []);
+  expect(alone.reduce((sum, { length }) => sum + length, 0)).toBeCloseTo(360);
 });
 
 it("nomme une mémoire d'après son projet", () => {

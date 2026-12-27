@@ -1,13 +1,20 @@
-// [Atlas] A35 : By thread, le graphe de ce qui entre dans le contexte de la session : une ligne par lecture, de haut en
-// bas dans l'ordre, sa barre en couleur pour ce qui est entré, en gris pour le reste du fichier. Un compactage est une
-// limite : ce qui est au-dessus est sorti du contexte.
+// [Atlas] A35 : By thread, le graphe de ce qui entre dans le contexte de la session. Une ligne par lecture, de haut en
+// bas dans l'ordre, autour d'un axe : le fichier à gauche, ses tokens au centre, sa barre à droite, en couleur ce qui
+// est entré, en gris le reste du fichier. Au-dessus de la frontière, ce qui est sorti du contexte. En bas, la roue.
 import {
   deriveLatestContextWindowSnapshot,
   keptProviderTurns,
   latestProviderTurnTokenUsage,
 } from "@t3tools/client-runtime/state/context-window";
-import type { GraphThreadEntry, ScopedThreadRef } from "@t3tools/contracts";
-import { useEffect, useState } from "react";
+import type { GraphCompaction, GraphThreadEntry, ScopedThreadRef } from "@t3tools/contracts";
+import {
+  type CSSProperties,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 
 import { Spinner } from "../../components/ui/spinner";
 import { cn } from "../../lib/utils";
@@ -16,18 +23,12 @@ import {
   useQuietThreadShell,
   useQuietThreadVisibleTurnItems,
 } from "../../state/entities";
-import { FAMILY_COLORS, GRAPH_FAMILIES } from "./families";
+import { ContextWheel } from "./ContextWheel";
+import { FAMILY_COLORS } from "./families";
 import { followThread, type GraphPane, useGraphView } from "./graphStore";
 import { NothingHere } from "./LinksCanvas";
 import { type NodeActions, showNodeMenu } from "./nodeClicks";
-import {
-  filesRead,
-  longestRead,
-  splitThread,
-  type ThreadRow,
-  type ThreadSection,
-  weighContext,
-} from "./thread";
+import { filesRead, layoutThread, type ThreadRow, weighThread } from "./thread";
 import { formatTokens } from "./tokens";
 
 /** Null : pas encore lu. Rien n'arrive pour une session d'un autre ordinateur, ou pas encore envoyée. */
@@ -62,59 +63,6 @@ function useContextSize(thread: ScopedThreadRef) {
   return deriveLatestContextWindowSnapshot(items, usage, active);
 }
 
-const NAMES = new Map(GRAPH_FAMILIES.map(({ id, label }) => [id, label]));
-const REST = "text-muted-foreground/40";
-
-function ContextSize(props: {
-  readonly thread: ScopedThreadRef;
-  readonly weights: ReturnType<typeof weighContext>;
-}) {
-  const { thread, weights } = props;
-  const size = useContextSize(thread);
-  const title = useQuietThreadShell(thread)?.title;
-  const inFiles = weights.reduce((sum, [, tokens]) => sum + tokens, 0);
-  const used = Math.max(size?.usedTokens ?? 0, inFiles);
-  const max = Math.max(size?.maxTokens ?? 0, used, 1);
-  const parts = [
-    ...weights.map(([family, tokens]) => ({
-      id: family as string,
-      label: NAMES.get(family),
-      tokens,
-      color: FAMILY_COLORS[family],
-    })),
-    // Les consignes du modèle, ses outils, la conversation, et ce que les commandes ont répondu d'autre.
-    { id: "rest", label: "Everything else", tokens: used - inFiles, color: REST },
-  ].filter(({ tokens }) => tokens > 0);
-  return (
-    <header className="flex flex-col gap-2 px-4 pt-12 pb-3">
-      <div className="flex items-baseline gap-3">
-        <h2 className="min-w-0 flex-1 truncate text-sm font-medium">{title ?? "Session"}</h2>
-        <p className="shrink-0 text-xs text-muted-foreground tabular-nums">
-          <span className="text-sm font-medium text-foreground">{formatTokens(used)}</span>
-          {size?.maxTokens ? ` of ${formatTokens(size.maxTokens)}` : null} tokens in context
-        </p>
-      </div>
-      <div className="flex h-2 gap-px overflow-hidden rounded-full bg-muted" aria-hidden>
-        {parts.map(({ id, tokens, color }) => (
-          <span
-            key={id}
-            className={cn("bg-current", color)}
-            style={{ width: `${(tokens / max) * 100}%` }}
-          />
-        ))}
-      </div>
-      <ul className="flex flex-wrap gap-x-4 gap-y-1 text-2xs text-muted-foreground tabular-nums">
-        {parts.map(({ id, label, tokens, color }) => (
-          <li key={id} className="flex items-center gap-1.5">
-            <span aria-hidden className={cn("size-2 rounded-full bg-current", color)} />
-            {label} {formatTokens(tokens)}
-          </li>
-        ))}
-      </ul>
-    </header>
-  );
-}
-
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const folderOf = (path: string) => nameOf(path.slice(0, path.lastIndexOf("/")));
 const linesOf = ({ lines }: ThreadRow["read"]) =>
@@ -126,29 +74,37 @@ const TIME: Intl.DateTimeFormatOptions = {
   minute: "2-digit",
 };
 
-function Row(props: {
-  readonly row: ThreadRow;
-  readonly longest: number;
-  readonly isSelected: boolean;
+/** L'axe : les noms finissent contre les tokens, les barres en partent. */
+const COLUMNS = "grid grid-cols-[minmax(0,1fr)_4.5rem_minmax(0,1fr)] items-center text-xs";
+const MONO = "text-foreground/70";
+
+interface RowActions {
   readonly onOpen: (path: string, line?: number) => void;
-  readonly onHover: (row: ThreadRow | null) => void;
   readonly onAddToChat: NodeActions["onAddToChat"];
-}) {
-  const { row, longest, isSelected, onOpen, onHover, onAddToChat } = props;
-  const { read, file } = row;
+}
+function Row(
+  props: RowActions & {
+    readonly row: ThreadRow;
+    readonly longest: number;
+    readonly isMono: boolean;
+    readonly isSelected: boolean;
+    readonly onHover: (row: ThreadRow | null) => void;
+  },
+) {
+  const { row, longest, isMono, isSelected, onOpen, onHover, onAddToChat } = props;
+  const { read, file, isOut } = row;
   const { path, tokens, full } = read;
-  const lines = linesOf(read);
   const width = (value: number) => `${Math.min(1, value / longest) * 100}%`;
   return (
     <button
       type="button"
       aria-pressed={isSelected}
       className={cn(
-        "grid h-6 w-full grid-cols-[minmax(0,1fr)_minmax(0,1fr)_3rem] items-center gap-3 rounded-md px-2 text-start text-xs hover:bg-accent @2xl:grid-cols-[17rem_minmax(0,1fr)_6rem]",
-        isSelected && "bg-accent",
+        COLUMNS,
+        "size-full rounded-md outline-none hover:bg-foreground/5 hover:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        isSelected && "bg-foreground/8",
+        isOut && !isSelected && "opacity-40",
       )}
-      // Hors de l'écran, une ligne ne coûte rien : une longue session en a des milliers.
-      style={{ contentVisibility: "auto", containIntrinsicSize: "auto 1.5rem" }}
       onClick={() => onOpen(path, read.lines?.[0])}
       onPointerEnter={() => onHover(row)}
       onFocus={() => onHover(row)}
@@ -158,45 +114,61 @@ function Row(props: {
         showNodeMenu(event, { path, name: file.name }, onAddToChat);
       }}
     >
-      <span className="flex min-w-0 items-baseline gap-1.5">
-        <span className="min-w-0 truncate">{file.name}</span>
-        <span className="min-w-0 shrink-[3] truncate text-2xs text-muted-foreground">
-          {lines ?? folderOf(path)}
+      <span className="flex min-w-0 items-baseline justify-end gap-2">
+        <span className="min-w-0 shrink-[3] truncate text-2xs text-muted-foreground/70">
+          {linesOf(read) ?? folderOf(path)}
         </span>
+        <span className="min-w-0 truncate">{file.name}</span>
       </span>
-      <span className="relative h-2">
+      <span className="text-center text-muted-foreground tabular-nums">{formatTokens(tokens)}</span>
+      <span className="relative h-1.5">
         {full > tokens ? (
           <span
             className={cn(
-              "absolute inset-y-0 bg-muted-foreground/20",
+              "absolute inset-y-0 start-0 bg-foreground/10",
               full <= longest && "rounded-e-sm",
             )}
             style={{ width: width(full) }}
           />
         ) : null}
         <span
-          className={cn("absolute inset-y-0 rounded-e-sm bg-current", FAMILY_COLORS[file.family])}
+          className={cn(
+            "absolute inset-y-0 start-0 bg-current",
+            tokens <= longest && "rounded-e-sm",
+            isMono ? MONO : FAMILY_COLORS[file.family],
+          )}
           style={{ width: width(tokens), minWidth: 2 }}
         />
-      </span>
-      <span className="truncate text-end text-muted-foreground tabular-nums">
-        <span className="text-foreground">{formatTokens(tokens)}</span>
-        {full > tokens ? (
-          <span className="hidden @2xl:inline">{` of ${formatTokens(full)}`}</span>
-        ) : null}
       </span>
     </button>
   );
 }
 
-function Compacted({ end }: { readonly end: NonNullable<ThreadSection["end"]> }) {
+function Cut({ end }: { readonly end: GraphCompaction }) {
   return (
-    <div className="my-3 flex items-center gap-3 px-2 text-2xs text-muted-foreground tabular-nums">
-      <span className="h-px flex-1 bg-border" />
-      {end.before > 0
-        ? `Compacted, ${formatTokens(end.before)} to ${formatTokens(end.after)} tokens`
-        : "Compacted"}
-      <span className="h-px flex-1 bg-border" />
+    <div className={cn(COLUMNS, "size-full text-muted-foreground opacity-40")}>
+      <span className="text-end">Compacted</span>
+      <span className="text-center tabular-nums">
+        {end.before > end.after ? `−${formatTokens(end.before - end.after)}` : null}
+      </span>
+      <span className="border-t border-dashed border-foreground/40" />
+    </div>
+  );
+}
+
+/** Mêmes mots et mêmes totaux que les deux moitiés de la roue. */
+function Edge({ used, dropped }: { readonly used: number; readonly dropped: number }) {
+  return (
+    <div className="flex size-full flex-col justify-center gap-3">
+      <div className={cn(COLUMNS, "text-muted-foreground")}>
+        <span className="text-end">Out of context</span>
+        <span className="text-center tabular-nums">{formatTokens(dropped)}</span>
+      </div>
+      <div className="border-t border-dashed border-foreground/30" />
+      <div className={COLUMNS}>
+        <span className="text-end">In context</span>
+        <span className="text-center tabular-nums">{formatTokens(used)}</span>
+      </div>
     </div>
   );
 }
@@ -213,65 +185,129 @@ function Hint({ row }: { readonly row: ThreadRow }) {
     read.at > 0 && new Date(read.at).toLocaleString("en-US", TIME),
   ].filter(Boolean);
   return (
-    <div className="pointer-events-none absolute bottom-15 left-2 flex max-w-[calc(100%-1rem)] rounded-md border border-border/60 bg-popover px-2 py-1 text-xs text-popover-foreground @5xl:bottom-2 @5xl:max-w-[calc(50%-12rem)]">
+    <p className="pointer-events-none absolute inset-x-4 top-9 flex justify-center text-2xs text-muted-foreground tabular-nums">
       <span className="truncate">{read.path}</span>
-      <span className="shrink-0 whitespace-pre text-muted-foreground">{` · ${parts.join(" · ")}`}</span>
-    </div>
+      <span className="shrink-0 whitespace-pre">{` · ${parts.join(" · ")}`}</span>
+    </p>
   );
 }
 
-export function ThreadGraph(props: {
+/** Le pied : la roue, et la barre flottante dessous. */
+const SIZES = {
+  "--wheel": "min(13rem, 36cqh)",
+  "--foot": "calc(var(--wheel) + 4.75rem)",
+} as CSSProperties;
+/** La liste apparaît sous le titre et s'efface avant la roue. */
+const FADE =
+  "linear-gradient(transparent 3.25rem, black calc(3.25rem + 16cqh), black calc(100% - var(--foot) - 14cqh), transparent calc(100% - var(--foot)))";
+const AIR = { paddingTop: "30cqh", paddingBottom: "calc(var(--foot) + 12cqh)" };
+/** En pixels : la liste n'est redessinée que tous les vingt fichiers défilés. */
+const STEP = 560;
+
+/** Ce qui arrive en bas ne fait pas bouger ce qu'on lit plus haut. */
+function useSteadyScroll(list: RefObject<HTMLDivElement | null>, count: number, height: number) {
+  const drawn = useRef({ count, height });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- tient le défilement du navigateur quand la liste grandit
+  useLayoutEffect(() => {
+    const before = drawn.current;
+    drawn.current = { count, height };
+    const box = list.current;
+    if (box && box.scrollTop < 0 && count > before.count)
+      box.scrollBy({ top: before.height - height, behavior: "instant" });
+  }, [list, count, height]);
+}
+
+interface BoardProps extends RowActions {
   readonly pane: GraphPane;
-  readonly thread: ScopedThreadRef | null;
-  readonly entries: ReadonlyArray<GraphThreadEntry> | null;
+  readonly entries: ReadonlyArray<GraphThreadEntry>;
   /** Le fichier ouvert à côté, en chemin complet : toutes ses lectures sont marquées. */
   readonly selected: string | null;
-  readonly onOpen: (path: string, line?: number) => void;
-  readonly onAddToChat: NodeActions["onAddToChat"];
-}) {
-  const { pane, thread, entries, selected, onOpen, onAddToChat } = props;
-  const view = useGraphView(pane);
-  const [hovered, setHovered] = useState<ThreadRow | null>(null);
-
+}
+export function ThreadGraph(
+  props: Omit<BoardProps, "entries"> & {
+    readonly thread: ScopedThreadRef | null;
+    readonly entries: BoardProps["entries"] | null;
+  },
+) {
+  const { thread, entries, ...rest } = props;
   if (thread === null)
     return <NothingHere>Open a session, then come back: this shows what it reads.</NothingHere>;
   if (entries === null) return <Spinner className="m-auto size-4" />;
+  return <Board key={thread.threadId} thread={thread} entries={entries} {...rest} />;
+}
+
+function Board(props: BoardProps & { readonly thread: ScopedThreadRef }) {
+  const { pane, thread, entries, selected, onOpen, onAddToChat } = props;
+  const { thread: filters, mono } = useGraphView(pane);
+  const title = useQuietThreadShell(thread)?.title;
+  const size = useContextSize(thread);
+  const [hovered, setHovered] = useState<ThreadRow | null>(null);
+  const [passed, setPassed] = useState(0);
+  const list = useRef<HTMLDivElement>(null);
   const files = filesRead(entries);
-  const sections = splitThread(entries, files, view.thread);
-  const longest = longestRead(sections);
+  const { items, height, longest } = layoutThread(entries, files, filters);
+  const { inside, outside, used, dropped } = weighThread(entries, files, size?.usedTokens ?? 0);
+
+  useSteadyScroll(list, entries.length, height);
+
+  const margin = window.innerHeight;
+  const shown = items.filter(
+    ({ fromEnd }) => fromEnd > passed - margin && fromEnd < passed + STEP + margin,
+  );
   return (
-    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <ContextSize thread={thread} weights={weighContext(entries, files)} />
+    <div className="relative min-w-0 flex-1 [container-type:size]" style={SIZES}>
       {/* À l'envers, la liste s'ouvre sur sa fin et y reste quand une lecture arrive. */}
       <div
-        className="flex min-h-0 flex-1 flex-col-reverse overflow-y-auto"
+        ref={list}
+        className="absolute inset-0 flex flex-col-reverse overflow-y-auto scrollbar-gutter-both [overflow-anchor:none]"
+        style={{ maskImage: FADE }}
+        onScroll={({ currentTarget }) =>
+          setPassed(Math.floor(-currentTarget.scrollTop / STEP) * STEP)
+        }
         onPointerLeave={() => setHovered(null)}
       >
-        <div className="mb-auto px-2 pb-16">
-          {sections.map(({ id, rows, end }) => (
-            <section key={id}>
-              <div className={cn(end !== null && "opacity-45")}>
-                {rows.map((row) => (
+        <div className="mb-auto px-4" style={AIR}>
+          <div className="relative mx-auto max-w-200" style={{ height }}>
+            {shown.map((item) => (
+              <div
+                key={item.id}
+                className="absolute inset-x-0"
+                style={{ top: height - item.fromEnd, height: item.height }}
+              >
+                {item.kind === "read" ? (
                   <Row
-                    key={row.id}
-                    row={row}
+                    row={item}
                     longest={longest}
-                    isSelected={row.read.path === selected}
+                    isMono={mono}
+                    isSelected={item.read.path === selected}
                     onOpen={onOpen}
                     onHover={setHovered}
                     onAddToChat={onAddToChat}
                   />
-                ))}
+                ) : item.kind === "cut" ? (
+                  <Cut end={item.end} />
+                ) : (
+                  <Edge used={used} dropped={dropped} />
+                )}
               </div>
-              {end === null ? null : <Compacted end={end} />}
-            </section>
-          ))}
-          {files.size === 0 ? (
-            <p className="p-6 text-center text-sm text-muted-foreground">No file read yet.</p>
-          ) : null}
+            ))}
+          </div>
         </div>
       </div>
+      <h2 className="pointer-events-none absolute inset-x-40 top-3 truncate text-center text-sm font-medium">
+        {title ?? "Session"}
+      </h2>
       {hovered ? <Hint row={hovered} /> : null}
+      {files.size === 0 ? <NothingHere>No file read yet.</NothingHere> : null}
+      <ContextWheel
+        inside={inside}
+        outside={outside}
+        used={used}
+        dropped={dropped}
+        max={size?.maxTokens ?? null}
+        isMono={mono}
+        onScroll={(deltaY) => list.current?.scrollBy({ top: deltaY })}
+      />
     </div>
   );
 }
