@@ -36,7 +36,7 @@ describe("modes", () => {
 it("raccordé dans T3", () => {
   const read = (p: string) => NodeFS.readFileSync(new URL(p, import.meta.url), "utf8");
   const sidebar = read("../../components/Sidebar.tsx");
-  expect(sidebar).toContain("useAtlasModeFilter(useSidebarProjectGroups())");
+  expect(sidebar).toContain("useAtlasModeFilter(useSidebarProjectGroups(excludedEnvironmentIds))");
   expect(sidebar).toMatch(/atlasVisibleThreads\(\s*useQuietThreadShells\(/);
   expect(read("../../components/sidebar/SidebarChrome.tsx")).toContain("<AtlasModeButtons />");
   expect(read("../../components/settings/SettingsScopeNotice.tsx")).toContain(

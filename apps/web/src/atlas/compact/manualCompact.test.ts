@@ -10,9 +10,9 @@ it("la saisie ne propose pas de compacter avant l'envoi", () => {
     "utf8",
   );
   const offer = src.slice(
-    src.indexOf("const resumeCompactionTokens ="),
-    src.indexOf("const [fullHistoryThreadKeys"),
+    src.indexOf("const resumeCompactionDeadlineMs ="),
+    src.indexOf("const resumeCompactionAvailable ="),
   );
-  expect(offer).toContain("atlasOfferResumeCompaction &&");
+  expect(offer).toMatch(/&&\s*atlasOfferResumeCompaction\b/);
   expect(atlasOfferResumeCompaction).toBe(false);
 });
