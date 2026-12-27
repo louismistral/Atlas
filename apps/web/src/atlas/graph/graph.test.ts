@@ -12,6 +12,7 @@ import {
   deepestLevel,
   DEFAULT_GRAPH_FILTERS,
   filterCounts,
+  folderTitle,
   folderToShow,
   fullPath,
   type GraphFilters,
@@ -49,6 +50,7 @@ import { placeWheel } from "./looks/wheel";
 import { highlight } from "./picture";
 import { placeQuietNames, quietLength, quietNameAt } from "./quiet";
 import { createSimulation } from "./simulation";
+import { filesRead, splitThread, weighContext } from "./thread";
 import { birthsOf, createPast, firstCited, readDays } from "./time";
 import { formatTokens } from "./tokens";
 import { type Trail, visit } from "./trail";
@@ -226,6 +228,14 @@ it("remonte jusqu'au second brain, ou ailleurs jusqu'au dossier d'un projet, et 
   expect(topFolder(`${brain}\\Systems\\AI System`, ["C:/Users"])).toBe(brain);
   expect(topFolder(`${brain}\\Systems\\AI System`, [])).toBe(brain);
   expect(topFolder("E:\\seul\\x", [])).toBe("E:\\seul\\x");
+  // `.claude` est l'autre dossier mère, même quand le compte entier est un projet ; pas celui d'un projet.
+  const claude = "C:\\Users\\x\\.claude";
+  expect(parentFolder(claude, ["C:\\Users\\x"])).toBeNull();
+  expect(parentFolder(`${claude}\\skills\\un`, [])).toBe(`${claude}\\skills`);
+  expect(parentFolder(`${claude}\\projects\\C--Users-x-Projet\\memory`, [])).toBe(
+    `${claude}\\projects`,
+  );
+  expect(topFolder(`${brain}\\Systems\\.claude\\skills`, [])).toBe(brain);
   expect(pathInside(brain, `${brain.toLowerCase()}/Systems/AI System/`)).toBe("Systems/AI System");
   expect(pathInside(brain, brain)).toBe("");
   expect(pathInside(brain, `${brain} Temp\\x`)).toBeNull();
@@ -840,6 +850,43 @@ it("à une date passée, un fichier attend dans son dossier, et un dossier atten
     from: 19_997,
     counts: [0, 0, 0, 0, 2, 0, 0, 1],
   });
+});
+
+it("By thread : chaque lecture à sa place, ce qui précède un compactage est sorti du contexte", () => {
+  const read = (path: string, tokens: number) => ({ path, at: 0, tokens, full: tokens });
+  const entries = [
+    read("C:/p/CLAUDE.md", 10),
+    read("C:/p/a.ts", 50),
+    { at: 1, before: 900, after: 30 },
+    read("C:/p/CLAUDE.md", 10),
+    read("C:/p/a.ts", 5),
+    read("C:/p/b.ts", 20),
+  ];
+  const files = filesRead(entries);
+  expect(files.size).toBe(3);
+  const view = DEFAULT_GRAPH_FILTERS.thread;
+  const names = (sections: ReturnType<typeof splitThread>) =>
+    sections.map(({ rows, end }) => [end !== null, ...rows.map(({ file }) => file.name)]);
+  expect(names(splitThread(entries, files, view))).toEqual([
+    [true, "CLAUDE.md", "a.ts"],
+    [false, "CLAUDE.md", "a.ts", "b.ts"],
+  ]);
+  expect(names(splitThread(entries, files, { ...view, families: ["notes"] }))).toEqual([
+    [true, "CLAUDE.md"],
+    [false, "CLAUDE.md"],
+  ]);
+  expect(weighContext(entries, files)).toEqual([
+    ["code", 25],
+    ["notes", 10],
+  ]);
+});
+
+it("nomme une mémoire d'après son projet", () => {
+  expect(folderTitle("C--Users-x-Documents-00---Second-Brain-Domaine-Projet/memory")).toBe(
+    "Domaine Projet",
+  );
+  expect(folderTitle("a/projects/C--Users-x-Autre-Projet/memory")).toBe("Autre Projet");
+  expect(folderTitle("notes/memory")).toBe("memory");
 });
 
 it("le graphe est branché", () => {

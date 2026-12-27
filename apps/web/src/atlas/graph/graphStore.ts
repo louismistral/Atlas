@@ -4,8 +4,9 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   type EnvironmentId,
-  type GraphFolder,
+  type GraphRoot,
   type GraphScan,
+  type GraphThreadEntry,
   type ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
@@ -55,8 +56,8 @@ interface GraphStore {
   readonly lastFolder: string;
   readonly lastSession: { readonly thread: ScopedThreadRef | null; readonly draft: DraftId | null };
   readonly reads: Readonly<Record<string, GraphRead>>;
-  /** Par dossier du haut : ses sous-dossiers, jusqu'aux projets. */
-  readonly folders: Readonly<Record<string, GraphFolder>>;
+  /** Par dossier du haut : où l'on peut aller, lui et les dossiers mères. */
+  readonly roots: Readonly<Record<string, ReadonlyArray<GraphRoot>>>;
   /** Par graphe. */
   readonly views: Readonly<Record<string, GraphPaneView>>;
   /** Par panneau latéral : ce qu'on y a regardé. */
@@ -70,15 +71,16 @@ export const useGraphStore = create<GraphStore>()(
       lastFolder: "",
       lastSession: { thread: null, draft: null },
       reads: {},
-      folders: {},
+      roots: {},
       views: {},
       trails: {},
     }),
     {
       name: "atlas:graph",
-      version: 7,
+      version: 8,
       // Version 1 : d'autres familles, les filtres repartent de zéro. Version 5 : Group above a un
-      // curseur ; un seuil plus haut que son bout veut dire sans limite. Versions 6 et 7 : `showFolders`, `color`.
+      // curseur ; un seuil plus haut que son bout veut dire sans limite. Versions 6 à 8 : `showFolders`, `color`,
+      // `thread`.
       migrate: (saved, version) => {
         const kept = saved as Pick<GraphStore, "filters" | "lastFolder" | "lastSession">;
         const filters = { ...DEFAULT_GRAPH_FILTERS, ...(version > 1 && kept.filters) };
@@ -276,12 +278,12 @@ export function loadGraph(root: string): Promise<void> {
   return entry.done;
 }
 
-/** Les dossiers du second brain, jusqu'aux projets. */
-export async function loadFolders(top: string) {
+/** L'arborescence en haut à gauche. */
+export async function loadRoots(top: string) {
   const response = await atlasRequest("/api/atlas/graph/folders", { path: top }).catch(() => null);
   if (!response?.ok) return;
-  const folder = (await response.json()) as GraphFolder;
-  useGraphStore.setState(({ folders }) => ({ folders: { ...folders, [top]: folder } }));
+  const found = (await response.json()) as ReadonlyArray<GraphRoot>;
+  useGraphStore.setState(({ roots }) => ({ roots: { ...roots, [top]: found } }));
 }
 
 const RETRY_MS = 10_000;
@@ -295,6 +297,30 @@ export async function followGraph(root: string, signal: AbortSignal) {
     if (status === 200) void loadGraph(root);
     else if (status !== 204 && !signal.aborted)
       await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
+  }
+}
+
+const LOOK_AGAIN_MS = 2_000;
+/** Donne ce que la session a lu, puis de nouveau à chaque lecture de plus, jusqu'à `signal`. */
+export async function followThread(
+  id: string,
+  signal: AbortSignal,
+  onRead: (entries: ReadonlyArray<GraphThreadEntry>) => void,
+) {
+  let known = "";
+  while (!signal.aborted) {
+    try {
+      const response = await atlasRequest("/api/atlas/graph/thread", { id, known }, { signal });
+      if (response.status === 200) {
+        const entries = (await response.json()) as ReadonlyArray<GraphThreadEntry>;
+        known = response.headers.get("etag") ?? "";
+        if (!signal.aborted) onRead(entries);
+      }
+    } catch {
+      // Le serveur ne répond pas : on redemande.
+    }
+    do await new Promise((resolve) => setTimeout(resolve, LOOK_AGAIN_MS));
+    while (document.hidden && !signal.aborted);
   }
 }
 

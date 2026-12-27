@@ -155,7 +155,7 @@ export function sortFolder(
     place: GraphPlace | null,
   ): SortedFolder => {
     const lower = name.toLowerCase();
-    const inMemory = parentMemory || lower === "memory";
+    const inMemory = parentMemory || /(?:^|\/)memory$/.test(lower);
     const inSkill =
       parentSkill || lower === "skills" || files.some((file) => file.toLowerCase() === "skill.md");
     return [

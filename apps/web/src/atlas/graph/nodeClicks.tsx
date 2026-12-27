@@ -21,7 +21,24 @@ export interface NodeActions {
   readonly onOpenOutside: (path: string) => void;
   /** Double-clic sur un dossier : il devient le centre ; `""`, le centre lui-même : on remonte. */
   readonly onCenter: (path: string) => void;
-  readonly onAddToChat: (node: GraphNode) => void;
+  readonly onAddToChat: (node: ChatNode) => void;
+}
+type ChatNode = Pick<GraphNode, "path" | "name" | "url">;
+/** Clic droit : la lettre du raccourci vient d'A26, la première du libellé. */
+export function showNodeMenu(
+  event: MouseEvent,
+  node: ChatNode,
+  onAddToChat: NodeActions["onAddToChat"],
+) {
+  void readLocalApi()
+    ?.contextMenu.show(
+      [{ id: "add-to-chat", label: "Add to chat" }],
+      { x: event.clientX, y: event.clientY },
+      contextMenuSourceOf(event),
+    )
+    .then((clicked) => {
+      if (clicked !== null) onAddToChat(node);
+    });
 }
 
 export function useNodeClicks(
@@ -64,17 +81,7 @@ export function useNodeClicks(
   const onContextMenu = (event: MouseEvent) => {
     event.preventDefault();
     const node = nodeAt(event);
-    if (!node || node.kind === "more") return;
-    // La lettre du raccourci vient d'A26 : la première du libellé.
-    void readLocalApi()
-      ?.contextMenu.show(
-        [{ id: "add-to-chat", label: "Add to chat" }],
-        { x: event.clientX, y: event.clientY },
-        contextMenuSourceOf(event),
-      )
-      .then((clicked) => {
-        if (clicked !== null) actions.onAddToChat(node);
-      });
+    if (node && node.kind !== "more") showNodeMenu(event, node, actions.onAddToChat);
   };
   return { onClick, onContextMenu };
 }

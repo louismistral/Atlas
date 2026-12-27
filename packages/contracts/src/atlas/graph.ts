@@ -62,8 +62,48 @@ export function graphTokens(text: string): number {
   }
   return Math.round(letters * 0.285 + marks * 1.17 + accents * 2.53);
 }
-/** Le dossier de Louis au-dessus duquel le graphe ne remonte pas, et d'où part un lien vers un autre projet. */
+/** Le dossier de travail de Louis ; un lien vers un autre projet part de lui. */
 export const GRAPH_SECOND_BRAIN = "00 - Second Brain";
+const SECOND_BRAIN = new RegExp(`^.*?/${GRAPH_SECOND_BRAIN}(?=/|$)`);
+const CLAUDE_HOME = /^.*?\/(?:Users|home)\/[^/]+\/\.claude(?=\/|$)/;
+/**
+ * Le dossier mère qui contient `path`, avec `/` : le second brain, ou le `.claude` du compte. Le graphe ne remonte pas
+ * au-dessus, et les liens vont de l'un à l'autre. Null : ailleurs sur le disque.
+ */
+export function graphMother(path: string): string | null {
+  const full = path.replaceAll("\\", "/");
+  return (SECOND_BRAIN.exec(full) ?? CLAUDE_HOME.exec(full))?.[0] ?? null;
+}
+/** La mémoire d'un projet, rangée sous son chemin écrit avec des tirets : `C--Users-x-Projet/memory`. */
+export const GRAPH_MEMORY = /(?:^|\/)((?:[a-z]-)?-[^/]*)\/memory$/i;
+
+/** Un fichier, ou une partie, entré dans le contexte d'une session. */
+export interface GraphRead {
+  /** Complet, avec `/`. */
+  readonly path: string;
+  readonly at: number;
+  /** Ce qui est entré, et ce que pèse le fichier entier : voir `graphTokens`. */
+  readonly tokens: number;
+  readonly full: number;
+  /** Quand une partie seulement a été lue, et qu'on sait laquelle. */
+  readonly lines?: readonly [from: number, to: number];
+  /** Chargé d'office, comme un `CLAUDE.md` ou un skill : l'agent ne l'a pas ouvert. */
+  readonly isLoaded?: true;
+}
+/** Tout ce qui précède est sorti du contexte ; en tokens, avant et après. */
+export interface GraphCompaction {
+  readonly at: number;
+  readonly before: number;
+  readonly after: number;
+}
+/** Dans l'ordre où c'est arrivé. */
+export type GraphThreadEntry = GraphRead | GraphCompaction;
+
+/** Un dossier mère, ou celui d'un projet rangé ailleurs, et ses sous-dossiers à proposer. */
+export interface GraphRoot {
+  readonly path: string;
+  readonly tree: GraphFolder;
+}
 
 // Un double-clic dans Windows exécute un script : seuls des fichiers qu'un logiciel affiche passent.
 const OPENS_OUTSIDE = new Set(

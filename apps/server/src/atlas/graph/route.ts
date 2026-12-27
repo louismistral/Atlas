@@ -1,6 +1,6 @@
 // oxlint-disable effecttsgo/node-builtin-import -- chemins absolus de Windows et lancement de l'explorateur.
 // [Atlas] A35 : routes du panneau Graph. Lire un dossier et ses liens, lister les dossiers du haut, attendre qu'un
-// markdown change, trouver où mène un lien, ouvrir un fichier dans son logiciel.
+// markdown change, trouver où mène un lien, suivre ce qu'une session lit, ouvrir un fichier dans son logiciel.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
@@ -17,12 +17,20 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import { authenticateRawRouteWithScope } from "../../http.ts";
 import { matchesIfNoneMatch } from "../../httpConditional.ts";
 import { requestUrl } from "../../requestUrl.ts";
 import { findLinked, readLinks, watchMarkdown } from "./links.ts";
-import { listFolders, scanFolder } from "./scan.ts";
+import {
+  findTranscript,
+  followClaude,
+  followItems,
+  type KeptItem,
+  type ThreadReads,
+} from "./reads.ts";
+import { listRoots, scanFolder } from "./scan.ts";
 
 const searchParam = Effect.fnUntraced(function* (name: string) {
   const request = yield* HttpServerRequest.HttpServerRequest;
@@ -62,7 +70,6 @@ const scanRoute = HttpRouter.add(
   }),
 );
 
-const FOLDER_LEVELS = 2;
 const toJson = (value: unknown) => JSON.stringify(value);
 const foldersRoute = HttpRouter.add(
   "GET",
@@ -71,7 +78,7 @@ const foldersRoute = HttpRouter.add(
     yield* authenticateRawRouteWithScope(AuthFilesystemReadScope);
     const path = yield* absolutePathParam;
     if (path === null) return HttpServerResponse.empty({ status: 400 });
-    const body = yield* Effect.promise(() => listFolders(path, FOLDER_LEVELS).then(toJson));
+    const body = yield* Effect.promise(() => listRoots(path).then(toJson));
     return HttpServerResponse.text(body, { contentType: "application/json" });
   }),
 );
@@ -115,6 +122,111 @@ const linkRoute = HttpRouter.add(
   }),
 );
 
+interface Followed extends ThreadReads {
+  readonly id: string;
+  /** La lecture en cours : deux graphes de la même session ne lisent pas la même ligne deux fois. */
+  busy: Promise<void>;
+}
+/** Par conversation, les dernières regardées : reprendre au milieu ne coûte rien, relire tout prend des secondes. */
+const followed = new Map<string, Followed>();
+const MAX_FOLLOWED = 6;
+let lastFollowed = 0;
+function follow(key: string, start: () => ThreadReads) {
+  const known = followed.get(key);
+  const entry = known ?? {
+    ...start(),
+    id: `${process.pid}-${(lastFollowed += 1)}`,
+    busy: Promise.resolve(),
+  };
+  followed.delete(key);
+  followed.set(key, entry);
+  if (followed.size > MAX_FOLLOWED) followed.delete(followed.keys().next().value!);
+  return entry;
+}
+
+/** En lettres. Codex coupe une sortie trop longue avant de la montrer au modèle ; T3 la garde entière. */
+const MAX_OUTPUT = 40_000;
+/** Null : rien n'est encore entré, ou cet agent ne laisse rien à lire. */
+const readThread = Effect.fnUntraced(function* (threadId: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const [conversation] = yield* sql<{
+    readonly id: string;
+    readonly driver: string;
+    readonly nativeId: string | null;
+    readonly folder: string | null;
+  }>`
+    SELECT pt.provider_thread_id AS id, pt.driver AS driver,
+      json_extract(pt.payload_json, '$.nativeThreadRef.nativeId') AS nativeId,
+      coalesce(json_extract(t.payload_json, '$.worktreePath'), p.workspace_root) AS folder
+    FROM orchestration_v2_projection_threads t
+    JOIN orchestration_v2_projection_provider_threads pt
+      ON pt.provider_thread_id = t.active_provider_thread_id
+    LEFT JOIN projection_projects p ON p.project_id = t.project_id
+    WHERE t.thread_id = ${threadId}
+  `;
+  if (!conversation) return null;
+  const { id, driver, nativeId, folder } = conversation;
+  const context = yield* Effect.context<never>();
+  let entry: Followed;
+  if (driver === "claudeAgent") {
+    if (nativeId === null) return null;
+    const file = yield* Effect.promise(() => findTranscript(nativeId));
+    if (file === null) return null;
+    entry = follow(file, () => followClaude(file));
+  } else {
+    const readNew = (seen: ReadonlySet<string>) =>
+      Effect.runPromiseWith(context)(
+        Effect.gen(function* () {
+          const items = yield* sql<{ readonly id: string }>`
+            SELECT turn_item_id AS id FROM orchestration_v2_projection_turn_items
+            WHERE thread_id = ${threadId} AND provider_thread_id = ${id}
+              AND type IN ('command_execution', 'compaction') AND status = 'completed'
+            ORDER BY ordinal
+          `;
+          const kept: KeptItem[] = [];
+          for (const item of items) {
+            if (seen.has(item.id)) continue;
+            kept.push(
+              ...(yield* sql<KeptItem>`
+                SELECT turn_item_id AS id, type,
+                  unixepoch(json_extract(payload_json, '$.startedAt')) * 1000 AS at,
+                  coalesce(json_extract(payload_json, '$.input'), '') AS input,
+                  substr(coalesce(json_extract(payload_json, '$.output'), ''), 1, ${MAX_OUTPUT}) AS output,
+                  coalesce(json_extract(payload_json, '$.beforeTokenCount'), 0) AS before,
+                  coalesce(json_extract(payload_json, '$.afterTokenCount'), 0) AS after
+                FROM orchestration_v2_projection_turn_items WHERE turn_item_id = ${item.id}
+              `),
+            );
+          }
+          return kept;
+        }),
+      );
+    entry = follow(id, () => followItems(folder ?? "", readNew));
+  }
+  entry.busy = entry.busy.then(entry.update).catch(() => undefined);
+  yield* Effect.promise(() => entry.busy);
+  return entry;
+});
+
+/** Ce qui est entré dans le contexte d'une session ; 204 quand le graphe a déjà tout. */
+const threadRoute = HttpRouter.add(
+  "GET",
+  "/api/atlas/graph/thread",
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthFilesystemReadScope);
+    const threadId = yield* searchParam("id");
+    const known = yield* searchParam("known");
+    const found = yield* readThread(threadId).pipe(Effect.orElseSucceed(() => null));
+    const etag = found === null ? '"none"' : `"${found.id}-${found.entries.length}"`;
+    return matchesIfNoneMatch(known, etag)
+      ? HttpServerResponse.empty({ status: 204 })
+      : HttpServerResponse.text(toJson(found?.entries ?? []), {
+          contentType: "application/json",
+          headers: { etag },
+        });
+  }),
+);
+
 async function openOutside(path: string) {
   const target = await NodeFSP.realpath(path);
   if (!graphOpensOutside(NodePath.basename(target)) || !(await NodeFSP.stat(target)).isFile())
@@ -143,4 +255,11 @@ const openRoute = HttpRouter.add(
   }),
 );
 
-export const layer = Layer.mergeAll(scanRoute, foldersRoute, changesRoute, linkRoute, openRoute);
+export const layer = Layer.mergeAll(
+  scanRoute,
+  foldersRoute,
+  changesRoute,
+  linkRoute,
+  threadRoute,
+  openRoute,
+);

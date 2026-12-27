@@ -6,7 +6,7 @@ import {
   scopedThreadKey,
   scopeProjectRef,
 } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, type ScopedThreadRef } from "@t3tools/contracts";
+import { EnvironmentId, graphMother, type ScopedThreadRef } from "@t3tools/contracts";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { useNavigate } from "@tanstack/react-router";
 import { Atom } from "effect/reactivity";
@@ -64,6 +64,7 @@ import {
   childFolder,
   fullPath,
   type GraphNode,
+  isElsewhere,
   parentFolder,
   pathInside,
   topFolder,
@@ -91,6 +92,7 @@ import {
   visitInGraphPanel,
 } from "./graphStore";
 import { LinksCanvas } from "./LinksCanvas";
+import { ThreadGraph, useThreadEntries } from "./ThreadGraph";
 import { useGraphTimes } from "./time";
 import { TimeRuler } from "./TimeRuler";
 
@@ -230,6 +232,7 @@ export default function AtlasGraphPane(
               panelRef={panelRef}
               panel={panel}
               shown={shown}
+              thread={thread?.environmentId === environmentId ? thread : null}
             />
           </>
         )}
@@ -316,8 +319,10 @@ function GraphOfFolder(props: {
   readonly panelRef: ScopedThreadRef;
   readonly panel: unknown;
   readonly shown: RightPanelSurface | null;
+  /** La dernière session utilisée, sur ce PC. */
+  readonly thread: ScopedThreadRef | null;
 }) {
-  const { pane, up, top, panelRef, panel, shown } = props;
+  const { pane, up, top, panelRef, panel, shown, thread } = props;
   const { id, folder: root } = pane;
   const view = useGraphView(pane);
   // Le fichier ou le dossier que montre le panneau latéral, sauf si on l'a désélectionné depuis.
@@ -328,6 +333,8 @@ function GraphOfFolder(props: {
   const actions = use(PaneActionsContext);
   const navigate = useNavigate();
   const isTimed = useGraphTimes((times) => times[id] !== undefined);
+  const isThread = view.mode === "thread" && !view.look;
+  const entries = useThreadEntries(isThread ? thread : null);
   const lacksDates = scan?.isDated === false && (isTimed || usesDates(view));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- relit le dossier avec l'âge des fichiers, quand le graphe commence à s'en servir
   useEffect(() => {
@@ -370,7 +377,7 @@ function GraphOfFolder(props: {
     onSelect: select,
     onOpenOutside: openOutside,
     onCenter: center,
-    onAddToChat: ({ url, name, path }: GraphNode) =>
+    onAddToChat: ({ url, name, path }: Pick<GraphNode, "url" | "name" | "path">) =>
       actions?.addToChat(
         url === undefined
           ? serializeComposerFileLink(fullPath(root, path))
@@ -396,7 +403,7 @@ function GraphOfFolder(props: {
 
   return (
     <div className="@container flex min-h-0 min-w-0 flex-1 flex-col">
-      <TimeRuler pane={pane} data={scan} />
+      {isThread ? null : <TimeRuler pane={pane} data={scan} />}
       <div className="relative flex min-h-0 min-w-0 flex-1">
         {view.look ? (
           <Suspense>
@@ -404,12 +411,21 @@ function GraphOfFolder(props: {
           </Suspense>
         ) : view.mode === "links" ? (
           <LinksCanvas key={root} data={scan} {...canvas} />
+        ) : isThread ? (
+          <ThreadGraph
+            pane={pane}
+            thread={thread}
+            entries={entries}
+            selected={selectedPath}
+            onOpen={(path, line) => openInGraphPanel(panelRef, pane, path, line)}
+            onAddToChat={canvas.onAddToChat}
+          />
         ) : (
           <FoldersCanvas data={scan} {...canvas} />
         )}
         <GraphFolders top={top} center={root} onOpen={goTo} />
-        {view.color === "age" ? <AgeScale /> : null}
-        <GraphIsland pane={pane} scan={scan} failed={failed} />
+        {view.color === "age" && !isThread ? <AgeScale /> : null}
+        <GraphIsland pane={pane} scan={scan} failed={failed} entries={isThread ? entries : null} />
       </div>
     </div>
   );
@@ -447,6 +463,14 @@ function GraphFiles(props: {
   const [pending, setPending] = useState(NONE);
   const store = useRightPanelStore.getState;
   const trail = useGraphTrail(panelRef);
+  // Un fichier de l'autre dossier mère s'ouvre depuis le sien : T3 ne modifie que ce qui est dans `cwd`.
+  const mother =
+    shown.kind === "file" && isElsewhere(shown.relativePath)
+      ? graphMother(shown.relativePath)
+      : null;
+  const cwd = mother ?? root;
+  /** Du chemin que donne le panneau à celui de l'onglet. */
+  const tabPath = (path: string) => (mother === null ? path : fullPath(mother, path));
   const path = shown.kind === "file" ? shown.relativePath : shown.kind === "files" ? "" : null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- retient ce que montre le panneau de T3, quel que soit le clic qui l'a ouvert
   useEffect(() => {
@@ -521,8 +545,8 @@ function GraphFiles(props: {
       {shown.kind === "file" || shown.kind === "files" ? (
         <FilePreviewPanel
           environmentId={environmentId}
-          cwd={root}
-          projectName={folderName(root)}
+          cwd={cwd}
+          projectName={folderName(cwd)}
           projectId={undefined}
           threadRef={panelRef}
           composerDraftTarget={props.composerTarget}
@@ -530,17 +554,23 @@ function GraphFiles(props: {
           availableEditors={availableEditors}
           openInShortcutEnabled={false}
           hideExplorer
-          relativePath={shown.kind === "file" ? shown.relativePath : null}
+          relativePath={
+            shown.kind === "file"
+              ? (pathInside(cwd, shown.relativePath) ?? shown.relativePath)
+              : null
+          }
           revealLine={shown.kind === "file" ? shown.revealLine : null}
           revealRequestId={shown.kind === "file" ? shown.revealRequestId : 0}
-          onOpenFile={(path, tabMode) => store().openFile(panelRef, path, undefined, tabMode)}
+          onOpenFile={(path, tabMode) =>
+            store().openFile(panelRef, tabPath(path), undefined, tabMode)
+          }
           onNavigateFolder={(path, trail, keepSource) =>
-            store().navigateFolder(panelRef, shown.id, path, trail, keepSource)
+            store().navigateFolder(panelRef, shown.id, tabPath(path), trail, keepSource)
           }
           folderTrail={shown.folderTrail}
           onPendingChange={(path, isPending) =>
             setPending((current) => {
-              const id = `file:${path}`;
+              const id = `file:${tabPath(path)}`;
               if (current.has(id) === isPending) return current;
               return new Set(isPending ? [...current, id] : [...current].filter((e) => e !== id));
             })

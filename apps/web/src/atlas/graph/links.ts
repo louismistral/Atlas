@@ -2,7 +2,14 @@
 // En mode Folders ils se dessinent par-dessus l'arbre. Logique pure.
 import { graphIsMarkdown, type GraphScan } from "@t3tools/contracts";
 import { type GraphFile, type SortedFolder, sortFolder } from "./families";
-import { type FileFilters, type GraphFilters, type GraphNode, isElsewhere, isShown } from "./graph";
+import {
+  type FileFilters,
+  folderTitle,
+  type GraphFilters,
+  type GraphNode,
+  isElsewhere,
+  isShown,
+} from "./graph";
 import type { GraphEdge } from "./simulation";
 
 /** Un dossier lu, rangé une fois : le graphe est recalculé à chaque déplacement. */
@@ -19,6 +26,9 @@ export interface GraphData extends Omit<GraphScan, "tree"> {
 const NOTION = "notion:";
 const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
+/** Un fichier rangé sans lire son dossier : son nom et son chemin suffisent. */
+export const fileAt = (path: string, tokens = 0): GraphFile =>
+  sortFolder(["", [], [nameOf(path)]], folderOf(path), [], { [nameOf(path)]: tokens })[2][0]!;
 
 export function readScan(scan: GraphScan, folder: string): GraphData {
   const { tokens } = scan.links;
@@ -32,10 +42,7 @@ export function readScan(scan: GraphScan, folder: string): GraphData {
   const linked = new Map([...files].filter(([path]) => graphIsMarkdown(path)));
   for (const [, path] of scan.links.links) {
     if (linked.has(path) || path.startsWith(NOTION)) continue;
-    const name = nameOf(path);
-    const own = { [name]: tokens[path] ?? 0 };
-    const file = files.get(path) ?? sortFolder(["", [], [name]], folderOf(path), [], own)[2][0];
-    if (file) linked.set(path, file);
+    linked.set(path, files.get(path) ?? fileAt(path, tokens[path]));
   }
   return { ...scan, tree, files, linked, isDated: scan.tree[3] !== undefined };
 }
@@ -126,7 +133,7 @@ export function linkGraph(data: GraphData, view: LinkFilters, extra: string | nu
   const nodes = paths.map((path, index): GraphNode => {
     const page = notion[path];
     const file = data.linked.get(path) ?? data.files.get(path);
-    const folder = nameOf(folderOf(path));
+    const folder = folderTitle(folderOf(path));
     // Sans dossiers autour, dix `TASKS.md` se ressemblent : le nom du dossier les distingue.
     const name =
       sameName.get(nameOf(path)) === 1 || folder === ""

@@ -10,15 +10,21 @@ import {
   type GraphFolder,
   type GraphLinks,
   graphIsMarkdown,
+  graphMother,
   graphTokens,
 } from "@t3tools/contracts";
 
 import { nameNotionPages } from "./notion.ts";
-import { scanFolder, TECHNICAL_FOLDERS } from "./scan.ts";
+import { scanFolder, secondBrain, TECHNICAL_FOLDERS } from "./scan.ts";
 
 const FILES_AT_ONCE = 64;
 const MAX_BYTES = 2_000_000;
 const MAX_FOLLOWED_OUTSIDE = 2_000;
+/**
+ * Dans le dossier, les liens vont aussi loin qu'ils veulent ; dehors, ils s'arrêtent après ce nombre de pas. Le
+ * `CLAUDE.md` général cite tous les projets : sans cette limite, chaque graphe finirait par les montrer tous.
+ */
+const STEPS_OUTSIDE = 2;
 
 interface Citation {
   readonly target: string;
@@ -119,13 +125,11 @@ const normal = (path: string) => slashed(NodePath.normalize(path));
 const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/")));
 const isAbsolute = (path: string) => /^(?:[a-z]:)?\//i.test(path);
 
-/** `folder`, puis ceux au-dessus, jusqu'au second brain : les dossiers d'où un chemin écrit dedans peut partir. */
+/** `folder`, puis ceux au-dessus, jusqu'au dossier mère : les dossiers d'où un chemin écrit dedans peut partir. */
 function foldersAbove(folder: string) {
   const parts = slashed(folder).split("/");
-  const brain = parts.indexOf(GRAPH_SECOND_BRAIN);
-  return parts
-    .slice(Math.max(0, brain))
-    .map((_, up) => parts.slice(0, parts.length - up).join("/"));
+  const above = graphMother(folder)?.split("/").length ?? 1;
+  return parts.slice(above - 1).map((_, up) => parts.slice(0, parts.length - up).join("/"));
 }
 
 const isFile = (path: string) =>
@@ -161,7 +165,9 @@ function createResolver(root: string, files: ReadonlyArray<string>) {
     if (same) same.push(path);
     else byName.set(name, [path]);
   }
-  const inBrain = root.split("/").includes(GRAPH_SECOND_BRAIN);
+  // Un lien vers un autre projet part du second brain, d'où qu'il soit écrit.
+  const brain = slashed(secondBrain());
+  const aroundRoot = graphMother(root) === null ? [] : [...foldersAbove(root).slice(1), brain];
 
   const outside = new Map<string, Promise<string | null>>();
   const onDisk = (path: string) => {
@@ -190,7 +196,7 @@ function createResolver(root: string, files: ReadonlyArray<string>) {
   const resolve = async (from: string, cited: string) => {
     if (isAbsolute(cited)) return lookUp(normal(cited));
     if (isAbsolute(from))
-      return firstIn([...foldersAbove(folderOf(from)), ...foldersAbove(root)], cited);
+      return firstIn([...foldersAbove(folderOf(from)), ...foldersAbove(root), brain], cited);
     const fromFile = /^\.{1,2}\//.test(cited);
     if (fromFile) {
       const found = await lookUp(normal(`${root}/${folderOf(from)}/${cited}`));
@@ -210,7 +216,7 @@ function createResolver(root: string, files: ReadonlyArray<string>) {
         const found = inside.get(folder + end);
         if (found !== undefined) return found;
       }
-      const found = inBrain ? await firstIn(foldersAbove(root).slice(1), cited) : null;
+      const found = await firstIn(aroundRoot, cited);
       if (found !== null) return found;
     }
     // `TASKS.md` tout court : celui du plus petit dossier autour qui n'en a qu'un.
@@ -248,7 +254,7 @@ export async function findLinked(
 ): Promise<string | null> {
   const cited = citedPath(target);
   if (cited === null) return null;
-  const folders = [...foldersAbove(folder), ...foldersAbove(root)];
+  const folders = [...foldersAbove(folder), ...foldersAbove(root), slashed(secondBrain())];
   for (const wanted of [cited, `${cited}.md`]) {
     for (const place of isAbsolute(wanted) ? [wanted] : folders.map((at) => `${at}/${wanted}`)) {
       const path = normal(place);
@@ -265,8 +271,8 @@ export async function findLinked(
 }
 
 /**
- * Les liens d'un dossier. Un fichier cité hors du second brain (une mémoire, un skill) est lu à son tour, de lien en
- * lien ; celui d'un autre projet ne l'est pas : ce projet a son propre graphe.
+ * Les liens d'un dossier. Un fichier cité dehors, dans un dossier mère, est là aussi, et ce qu'il cite, jusqu'à
+ * `STEPS_OUTSIDE` ; des derniers, seuls comptent les liens vers un fichier déjà là.
  */
 export async function readLinks(folder: string, tree: GraphFolder): Promise<GraphLinks> {
   const root = slashed(folder);
@@ -277,7 +283,9 @@ export async function readLinks(folder: string, tree: GraphFolder): Promise<Grap
   const notion = new Map<string, NotionPage>();
   const tokens: Record<string, number> = {};
   let broken = 0;
-  const outside = new Set<string>();
+  /** Les fichiers de dehors, et à combien de pas ils sont. */
+  const outside = new Map<string, number>();
+  const isAdmitted = (path: string) => graphMother(path) !== null || graphMother(root) === null;
   const read = async (path: string) => {
     const citations = await citationsOf(isAbsolute(path) ? path : `${root}/${path}`);
     if (!citations) return null;
@@ -288,32 +296,38 @@ export async function readLinks(folder: string, tree: GraphFolder): Promise<Grap
   const add = (file: Awaited<ReturnType<typeof read>>) => {
     if (!file) return;
     const { path, citations, found } = file;
+    const step = outside.get(path) ?? 0;
+    const isLast = step === STEPS_OUTSIDE;
     tokens[path] = citations.tokens;
     const seen = new Set<string>([path]);
     const link = (to: string) => {
       if (seen.has(to)) return;
       seen.add(to);
+      if (isAbsolute(to) && !outside.has(to)) {
+        if (isLast || !isAdmitted(to) || outside.size >= MAX_FOLLOWED_OUTSIDE) return;
+        outside.set(to, step + 1);
+      }
       links.push([path, to]);
-      const follows =
-        isAbsolute(to) && graphIsMarkdown(to) && !to.split("/").includes(GRAPH_SECOND_BRAIN);
-      if (follows && outside.size < MAX_FOLLOWED_OUTSIDE) outside.add(to);
     };
     citations.files.forEach(({ explicit }, index) => {
       const to = found[index]!;
       if (to !== null) link(to);
       else if (explicit) broken += 1;
     });
-    for (const page of citations.notion) {
+    for (const page of isLast ? [] : citations.notion) {
       const known = notion.get(page.id);
       if (!known || (known.title === "" && page.title !== "")) notion.set(page.id, page);
       link(`notion:${page.id}`);
     }
   };
-  const markdown = files.filter(graphIsMarkdown);
-  for (let start = 0; start < markdown.length; start += FILES_AT_ONCE)
-    (await Promise.all(markdown.slice(start, start + FILES_AT_ONCE).map(read))).forEach(add);
-  // La lecture d'un fichier en ajoute d'autres à la fin : la boucle les prend aussi.
-  for (const path of outside) add(await read(path));
+  const readAll = async (paths: ReadonlyArray<string>) => {
+    const markdown = paths.filter(graphIsMarkdown);
+    for (let start = 0; start < markdown.length; start += FILES_AT_ONCE)
+      (await Promise.all(markdown.slice(start, start + FILES_AT_ONCE).map(read))).forEach(add);
+  };
+  await readAll(files);
+  for (let step = 1; step <= STEPS_OUTSIDE; step += 1)
+    await readAll([...outside].flatMap(([path, at]) => (at === step ? [path] : [])));
   const names = await nameNotionPages([...notion.keys()]);
   return {
     links,

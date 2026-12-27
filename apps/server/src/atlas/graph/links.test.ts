@@ -91,31 +91,55 @@ it("cherche depuis le dossier du fichier, puis en remontant, puis par le nom qua
   });
 });
 
-it("suit les liens d'une mémoire hors du second brain, mais pas ceux d'un autre projet", async () => {
+it("hors du dossier, suit les liens deux pas, d'un dossier mère à l'autre et nulle part ailleurs", async () => {
+  const claude = "Users/x/.claude";
   await using folder = await folderWith({
     "00 - Second Brain/A/01/TASKS.md": "",
-    "00 - Second Brain/A/seul.md": "",
-    "00 - Second Brain/B/CLAUDE.md": "[[B/loin.md]]",
-    "00 - Second Brain/B/loin.md": "",
-    "memory/MEMORY.md": "- [Une](une.md) puis [[B/CLAUDE.md]]",
-    "memory/une.md": "[[deux]] [[01/TASKS.md]]",
-    "memory/deux.md": "[[une]] [[MEMORY]]",
-    "memory/pas-citee.md": "[[une]]",
+    "00 - Second Brain/A/loin/dedans.md": "[[loin/encore.md]]",
+    "00 - Second Brain/A/loin/encore.md": "",
+    "00 - Second Brain/B/CLAUDE.md": "[[B/trop-loin.md]] [[A/CLAUDE.md]]",
+    "00 - Second Brain/B/trop-loin.md": "",
+    "00 - Second Brain/C/CLAUDE.md": "[[B/CLAUDE.md]]",
+    [`${claude}/CLAUDE.md`]: "",
+    [`${claude}/projects/C--A/memory/MEMORY.md`]: "- [Une](une.md)",
+    [`${claude}/projects/C--A/memory/une.md`]: "[[deux]] [[01/TASKS.md]] [[MEMORY]]",
+    [`${claude}/projects/C--A/memory/deux.md`]: "",
+    "ailleurs/x.md": "",
   });
   const root = folder.root.replaceAll("\\", "/");
-  const project = `${root}/00 - Second Brain/A`;
-  await NodeFSP.writeFile(`${project}/CLAUDE.md`, `[[${root}/memory/MEMORY.md]]`);
-  const { links, broken } = await linksOf(project);
-  const short = (link: string) => link.replaceAll(`${root}/`, "").replace("00 - Second Brain/", "");
+  const brain = `${root}/00 - Second Brain`;
+  const write = (path: string, text: string) => NodeFSP.writeFile(`${root}/${path}`, text);
+  await write(
+    "00 - Second Brain/A/CLAUDE.md",
+    [
+      "[[loin/dedans.md]]",
+      `[[${root}/${claude}/CLAUDE.md]]`,
+      `[[${root}/${claude}/projects/C--A/memory/MEMORY.md]]`,
+      `[[${root}/ailleurs/x.md]]`,
+    ].join(" "),
+  );
+  await write(`${claude}/CLAUDE.md`, `[[${brain}/B/CLAUDE.md]] [[${brain}/C/CLAUDE.md]]`);
+  const { links, broken } = await linksOf(`${brain}/A`);
+  const short = (link: string) =>
+    link
+      .replaceAll(`${root}/`, "")
+      .replaceAll("00 - Second Brain/", "")
+      .replaceAll(`${claude}/projects/C--A/`, "")
+      .replaceAll(claude, "general");
   expect(broken).toBe(0);
   expect(links.map(short).toSorted()).toEqual([
+    // Le deuxième pas mène encore à un fichier déjà là, plus à un nouveau.
+    "B/CLAUDE.md > CLAUDE.md",
+    "C/CLAUDE.md > B/CLAUDE.md",
+    "CLAUDE.md > general/CLAUDE.md",
+    "CLAUDE.md > loin/dedans.md",
     "CLAUDE.md > memory/MEMORY.md",
-    "memory/MEMORY.md > B/CLAUDE.md",
+    "general/CLAUDE.md > B/CLAUDE.md",
+    "general/CLAUDE.md > C/CLAUDE.md",
+    "loin/dedans.md > loin/encore.md",
     "memory/MEMORY.md > memory/une.md",
-    "memory/deux.md > memory/MEMORY.md",
-    "memory/deux.md > memory/une.md",
     "memory/une.md > 01/TASKS.md",
-    "memory/une.md > memory/deux.md",
+    "memory/une.md > memory/MEMORY.md",
   ]);
 });
 

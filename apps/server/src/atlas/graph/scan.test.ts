@@ -5,7 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { graphOpensOutside } from "@t3tools/contracts";
 import { expect, it } from "vite-plus/test";
-import { listFolders, scanFolder } from "./scan.ts";
+import { isMotherNote, listFolders, listRoots, scanFolder } from "./scan.ts";
 
 async function folderWith(files: ReadonlyArray<string>) {
   const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "atlas-graph-"));
@@ -71,6 +71,75 @@ it("liste les dossiers du haut, sans leurs fichiers ni les dossiers cachés", as
     ["A", [["p", [], []]], []],
     ["B", [], []],
   ]);
+});
+
+it("de `.claude`, montre ce qui est à Louis, et une mémoire par projet", async () => {
+  await using folder = await folderWith([
+    "Users/x/.claude/CLAUDE.md",
+    "Users/x/.claude/.credentials.json",
+    "Users/x/.claude/tokens/a.txt",
+    "Users/x/.claude/plugins/cache/p/README.md",
+    "Users/x/.claude/skills/un/SKILL.md",
+    "Users/x/.claude/skills/un/plugins/garde.md",
+    "Users/x/.claude/skills/.trash/vieux/SKILL.md",
+    "Users/x/.claude/skills/synced/copie/SKILL.md",
+    "Users/x/.claude/projects/C--Users-x-Projet/memory/MEMORY.md",
+    "Users/x/.claude/projects/C--Users-x-Projet/session.jsonl",
+    "Users/x/.claude/projects/C--Users-x-Vide/session.jsonl",
+    "Users/x/Documents/00 - Second Brain/Domaine/Projet/a.md",
+  ]);
+  const home = NodePath.join(folder.root, "Users", "x");
+  const claude = NodePath.join(home, ".claude");
+  const memory = ["C--Users-x-Projet/memory", [], ["MEMORY.md"]];
+  const scan = await scanFolder(claude);
+  expect(scan.hidden).toEqual(["plugins", "skills/synced", "tokens"]);
+  expect(scan.tree).toEqual([
+    ".claude",
+    [
+      ["projects", [memory], []],
+      ["skills", [["un", [["plugins", [], ["garde.md"]]], ["SKILL.md"]]], []],
+    ],
+    ["CLAUDE.md"],
+  ]);
+  expect((await scanFolder(NodePath.join(claude, "projects"))).tree[1]).toEqual([memory]);
+  const project = await scanFolder(NodePath.join(claude, "projects", "C--Users-x-Projet"));
+  expect(project.tree.slice(1)).toEqual([[["memory", [], ["MEMORY.md"]]], []]);
+
+  const brain = NodePath.join(home, "Documents", "00 - Second Brain");
+  const roots = await listRoots(claude, home);
+  expect(roots.map(({ path }) => path)).toEqual([brain, claude]);
+  expect(roots[0]!.tree[1]).toEqual([["Domaine", [["Projet", [], []]], []]]);
+  expect(roots[1]!.tree[1].map(([name]) => name)).toEqual(["projects", "skills"]);
+  expect((await listRoots(folder.root, home)).map(({ path }) => path)).toEqual([
+    folder.root,
+    brain,
+    claude,
+  ]);
+});
+
+it("laisse enregistrer une note déjà là d'un dossier mère, et rien d'autre", async () => {
+  await using folder = await folderWith([
+    "Users/x/.claude/CLAUDE.md",
+    "Users/x/.claude/settings.json",
+    "Users/x/.claude/hooks/lance.py",
+    "Users/x/Documents/00 - Second Brain/Domaine/CLAUDE.md",
+    "Users/x/Documents/ailleurs.md",
+    "Users/y/.claude/CLAUDE.md",
+  ]);
+  const home = NodePath.join(folder.root, "Users", "x");
+  const claude = NodePath.join(home, ".claude");
+  const brain = NodePath.join(home, "Documents", "00 - Second Brain");
+  await NodeFSP.symlink(
+    NodePath.join(home, "Documents"),
+    NodePath.join(claude, "sortie"),
+    "junction",
+  );
+  expect(await isMotherNote(claude, "CLAUDE.md", home)).toBe(true);
+  expect(await isMotherNote(brain, "Domaine/CLAUDE.md", home)).toBe(true);
+  for (const path of ["settings.json", "hooks/lance.py", "nouveau.md", "sortie/ailleurs.md"])
+    expect(await isMotherNote(claude, path, home)).toBe(false);
+  expect(await isMotherNote(claude, "../../y/.claude/CLAUDE.md", home)).toBe(false);
+  expect(await isMotherNote("//serveur/x/.claude", "CLAUDE.md", home)).toBe(false);
 });
 
 it("s'arrête à la limite et le dit", async () => {

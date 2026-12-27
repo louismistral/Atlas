@@ -1,6 +1,6 @@
 // [Atlas] A35 : du dossier lu par le serveur aux points du graphe. Arbre radial : un cercle par niveau,
 // l'angle partagé selon le nombre de feuilles. Logique pure.
-import { GRAPH_SECOND_BRAIN } from "@t3tools/contracts";
+import { GRAPH_MEMORY, GRAPH_SECOND_BRAIN, graphMother } from "@t3tools/contracts";
 import {
   GRAPH_DIVISIONS,
   GRAPH_FAMILIES,
@@ -32,8 +32,8 @@ export interface GraphFilters extends FileFilters {
   readonly depth: number;
   /** Au-delà, un dossier regroupe ses fichiers dans une bulle « +N ». */
   readonly bundle: number;
-  /** Ce qui place les points : les dossiers, ou les liens entre les fichiers. */
-  readonly mode: "folders" | "links";
+  /** Ce qui place les fichiers : les dossiers, leurs liens, ou l'ordre où la session les a lus. */
+  readonly mode: "folders" | "links" | "thread";
   /** Un autre style d'affichage, à la place de l'arbre ou des liens. */
   readonly look?: GraphLookId | null;
   /** Sans eux, un dossier ouvert n'est plus qu'un passage du trait. */
@@ -46,6 +46,8 @@ export interface GraphFilters extends FileFilters {
   readonly forces: GraphForces;
   /** Ce que dit la couleur d'un fichier. */
   readonly color: "type" | "age";
+  /** Les filtres de By thread, à part : une session lit de tout, les autres graphes montrent d'abord les notes. */
+  readonly thread: Pick<GraphFilters, keyof FileFilters | "before">;
 }
 export const DEFAULT_GRAPH_FILTERS: GraphFilters = {
   families: ["notes"],
@@ -63,6 +65,14 @@ export const DEFAULT_GRAPH_FILTERS: GraphFilters = {
   notion: true,
   forces: { center: 1, repel: 20, link: 1, distance: 30 },
   color: "type",
+  thread: {
+    families: GRAPH_FAMILIES.map(({ id }) => id),
+    hiddenDivisions: [],
+    hiddenExtensions: [],
+    onlyExtensions: null,
+    places: [],
+    before: null,
+  },
 };
 /** `max` : le bout du curseur ; celui de `depth` est `deepestLevel`. `none` : la valeur qui enlève la limite. */
 export const GRAPH_LIMITS = {
@@ -106,18 +116,19 @@ export interface GraphNode {
   readonly leaving?: boolean;
 }
 
-// On ne remonte pas plus haut que le second brain de Louis ou, ailleurs, que le dossier d'un projet.
+// On ne remonte pas plus haut que le dossier mère, le second brain ou `.claude` ; ailleurs, que le dossier d'un projet.
 const segments = (folder: string) => folder.split(/[\\/]/).filter(Boolean);
 /** Le dossier du dessus ; null : on est tout en haut. */
 export function parentFolder(folder: string, projects: ReadonlyArray<string>) {
-  const parent = dirname(folder);
+  // Une mémoire et le dossier de son projet n'en font qu'un.
+  const isMemory = GRAPH_MEMORY.test(slashed(folder));
+  const parent = isMemory ? dirname(dirname(folder)) : dirname(folder);
   const path = segments(parent);
   if (path.length === segments(folder).length) return null;
   const inside = (project: string) =>
     segments(project).every((name, index) => name.toLowerCase() === path[index]?.toLowerCase());
-  const allowed = segments(folder).includes(GRAPH_SECOND_BRAIN)
-    ? path.includes(GRAPH_SECOND_BRAIN)
-    : projects.some(inside);
+  const allowed =
+    graphMother(folder) === null ? projects.some(inside) : graphMother(parent) !== null;
   return allowed ? parent : null;
 }
 /** Le plus haut dossier où l'on peut remonter : les fichiers ouverts partent de lui, quel que soit le centre. */
@@ -141,6 +152,21 @@ export function pathInside(folder: string, path: string) {
 /** Le chemin complet d'un point du graphe, avec `/`. */
 export const fullPath = (folder: string, path: string) =>
   isElsewhere(path) ? slashed(path) : path === "" ? slashed(folder) : `${slashed(folder)}/${path}`;
+/**
+ * Le nom d'un dossier à l'écran. Claude nomme une mémoire d'après le chemin de son projet, tirets compris :
+ * `C--Users-x-Documents-00---Second-Brain-Domaine-Projet/memory` devient `Domaine Projet`.
+ */
+const BRAIN_IN_MEMORY = `${GRAPH_SECOND_BRAIN.replaceAll(" ", "-")}-`;
+export function folderTitle(path: string) {
+  const project = GRAPH_MEMORY.exec(path)?.[1];
+  if (project === undefined) return path.slice(path.lastIndexOf("/") + 1);
+  const start = project.indexOf(BRAIN_IN_MEMORY);
+  return (
+    start === -1
+      ? project.replace(/^(?:[a-z]-)?-(?:users-[^-]+-+)?/i, "")
+      : project.slice(start + BRAIN_IN_MEMORY.length)
+  ).replaceAll(/-+/g, (dashes) => (dashes === "---" ? " - " : " "));
+}
 /** Un dossier du graphe, écrit comme le dossier central. */
 export const childFolder = (folder: string, path: string) =>
   folder.includes("\\") ? `${folder}\\${path.replaceAll("/", "\\")}` : `${folder}/${path}`;
@@ -160,13 +186,17 @@ const ringOf = (level: number) => (level === 0 ? 0 : level === 1 ? 0.7 : level -
 export function folderToShow(path: string, session: string, projects: ReadonlyArray<string>) {
   const holds = (folder: string) => folder !== "" && pathInside(folder, path) !== null;
   if (holds(session)) return session;
+  const written = (folder: string) =>
+    /^[a-z]:/i.test(path) ? folder.replaceAll("/", "\\") : folder;
+  const mother = graphMother(path);
+  if (mother?.endsWith("/.claude")) return written(mother);
   const parts = segments(path);
   const brain = parts.indexOf(GRAPH_SECOND_BRAIN);
   // Second brain, domaine, projet : un fichier posé plus haut a son dossier au centre.
   if (brain !== -1)
     return parts.slice(0, Math.max(brain + 1, Math.min(brain + 3, parts.length - 1))).join("\\");
   const closest = projects.filter(holds).toSorted((a, b) => b.length - a.length)[0];
-  return closest ?? (/^[a-z]:/i.test(path) ? dirname(path).replaceAll("/", "\\") : dirname(path));
+  return closest ?? written(dirname(path));
 }
 
 interface GraphOpened {
@@ -246,7 +276,7 @@ const choiceOf = (view: FileChoice): FileChoice => ({
  * allumés de sa ligne.
  */
 export function soloFilter(
-  view: GraphFilters,
+  view: FileChoice & Pick<GraphFilters, "before">,
   target:
     | { readonly row: "families"; readonly id: GraphFamily }
     | { readonly row: "divisions"; readonly id: GraphDivision }
@@ -350,7 +380,7 @@ export function buildGraph(
     return {
       kind: "folder",
       path,
-      name: folder[0],
+      name: folderTitle(folder[0]),
       level,
       family: null,
       open,

@@ -9,6 +9,7 @@ import {
   Link2Icon,
   ListFilterIcon,
   MaximizeIcon,
+  MessageSquareTextIcon,
   PaletteIcon,
   PauseIcon,
   PlayIcon,
@@ -16,6 +17,7 @@ import {
   SlidersHorizontalIcon,
   TriangleAlertIcon,
 } from "lucide-react";
+import type { GraphThreadEntry } from "@t3tools/contracts";
 import { type ReactNode, useRef, useState } from "react";
 
 import { FileSurfaceAction } from "../../components/files/fileSurfaceChrome";
@@ -47,6 +49,7 @@ import {
   GRAPH_FAMILIES,
   GRAPH_PLACES,
   type GraphFamily,
+  type GraphFile,
   type GraphPlace,
 } from "./families";
 import {
@@ -72,6 +75,7 @@ import {
 import type { GraphData } from "./links";
 import { GRAPH_LOOKS } from "./looks/looks";
 import type { GraphForces } from "./simulation";
+import { filesRead } from "./thread";
 import { togglePlay, useGraphTimes } from "./time";
 
 const PLACE_ICONS: Record<GraphPlace, typeof FolderClockIcon> = {
@@ -81,6 +85,7 @@ const PLACE_ICONS: Record<GraphPlace, typeof FolderClockIcon> = {
 const MODES = [
   { value: "folders", label: "By folder", Icon: FolderTreeIcon },
   { value: "links", label: "By link", Icon: Link2Icon },
+  { value: "thread", label: "By thread", Icon: MessageSquareTextIcon },
 ] as const;
 const COLORS = [
   { value: "type", label: "Color by type", Icon: ShapesIcon },
@@ -150,13 +155,18 @@ export function GraphIsland({
   pane,
   scan,
   failed,
+  entries,
 }: {
   readonly pane: GraphPane;
   readonly scan: GraphData;
+  /** By thread : ce que la session a lu ; null dans les autres graphes. */
+  readonly entries: ReadonlyArray<GraphThreadEntry> | null;
   /** La dernière relecture a échoué. */
   readonly failed: boolean;
 }) {
   const view = useGraphView(pane);
+  // Une session n'a ni âge, ni date, ni cadrage : seulement ses fichiers à filtrer.
+  const isThread = view.mode === "thread" && !view.look;
   const isPlaying = useGraphTimes((times) => times[pane.id]?.isPlaying === true);
   const [opened, setOpened] = useState<"look" | "filter" | "display" | null>(null);
   const menu = (id: "look" | "filter" | "display"): OneMenu => ({
@@ -178,13 +188,17 @@ export function GraphIsland({
         opened !== null && "z-[131]",
       )}
     >
-      <FileSurfaceAction
-        label={isPlaying ? "Pause" : "Play the days"}
-        onPress={() => togglePlay(pane.id)}
-      >
-        {isPlaying ? <PauseIcon className="size-3.5" /> : <PlayIcon className="size-3.5" />}
-      </FileSurfaceAction>
-      <Gap />
+      {isThread ? null : (
+        <>
+          <FileSurfaceAction
+            label={isPlaying ? "Pause" : "Play the days"}
+            onPress={() => togglePlay(pane.id)}
+          >
+            {isPlaying ? <PauseIcon className="size-3.5" /> : <PlayIcon className="size-3.5" />}
+          </FileSurfaceAction>
+          <Gap />
+        </>
+      )}
       <ToggleGroup
         aria-label="What places the files"
         value={view.look ? [] : [view.mode]}
@@ -199,21 +213,30 @@ export function GraphIsland({
       </ToggleGroup>
       <LookMenu pane={pane} menu={menu("look")} />
       <Gap />
-      <ToggleGroup
-        aria-label="What colors the files"
-        value={[view.color]}
-        onValueChange={([value]) => {
-          const color = COLORS.find((entry) => entry.value === value)?.value;
-          if (color) setGraphFilters(pane, { color });
-        }}
-      >
-        <Choices of={COLORS} />
-      </ToggleGroup>
-      <FilterMenu pane={pane} scan={scan} menu={menu("filter")} />
-      {view.look ? null : <DisplayPopover pane={pane} scan={scan} menu={menu("display")} />}
-      <FileSurfaceAction label="Show the whole graph" onPress={() => setGraphCamera(pane, null)}>
-        <MaximizeIcon className="size-3.5" />
-      </FileSurfaceAction>
+      {isThread ? (
+        <ThreadFilter pane={pane} entries={entries ?? []} menu={menu("filter")} />
+      ) : (
+        <>
+          <ToggleGroup
+            aria-label="What colors the files"
+            value={[view.color]}
+            onValueChange={([value]) => {
+              const color = COLORS.find((entry) => entry.value === value)?.value;
+              if (color) setGraphFilters(pane, { color });
+            }}
+          >
+            <Choices of={COLORS} />
+          </ToggleGroup>
+          <ScanFilter pane={pane} scan={scan} menu={menu("filter")} />
+          {view.look ? null : <DisplayPopover pane={pane} scan={scan} menu={menu("display")} />}
+          <FileSurfaceAction
+            label="Show the whole graph"
+            onPress={() => setGraphCamera(pane, null)}
+          >
+            <MaximizeIcon className="size-3.5" />
+          </FileSurfaceAction>
+        </>
+      )}
       {problems.length > 0 ? (
         <SharedTooltipTrigger
           render={
@@ -319,12 +342,61 @@ const Swatch = ({ family }: { readonly family: GraphFamily }) => (
   />
 );
 
-function FilterMenu({ pane, scan, menu }: MenuProps) {
+function ScanFilter({ pane, scan, menu }: MenuProps) {
   const view = useGraphView(pane);
   const byLinks = view.mode === "links";
   /** Web montre aussi, autour, les fichiers sans lien. */
-  const files = view.look === "web" ? new Map([...scan.files, ...scan.linked]) : scan.linked;
-  const counts = filterCounts((byLinks ? files : scan.files).values(), view);
+  const linked = view.look === "web" ? new Map([...scan.files, ...scan.linked]) : scan.linked;
+  // Tokens ne montre que des markdown.
+  const pages = byLinks && view.look !== "tokens" ? Object.keys(scan.links.notion).length : 0;
+  return (
+    <FilterMenu
+      menu={menu}
+      view={view}
+      files={byLinks ? linked : scan.files}
+      total={scan.files.size}
+      onChange={(change) => setGraphFilters(pane, change)}
+      notion={{
+        count: pages,
+        isShown: view.notion,
+        onToggle: () => setGraphFilters(pane, { notion: !view.notion }),
+      }}
+    />
+  );
+}
+function ThreadFilter(props: {
+  readonly pane: GraphPane;
+  readonly entries: ReadonlyArray<GraphThreadEntry>;
+  readonly menu: OneMenu;
+}) {
+  const { pane, entries, menu } = props;
+  const { thread } = useGraphView(pane);
+  const files = filesRead(entries);
+  return (
+    <FilterMenu
+      menu={menu}
+      view={thread}
+      files={files}
+      total={files.size}
+      onChange={(change) => setGraphFilters(pane, { thread: { ...thread, ...change } })}
+    />
+  );
+}
+
+function FilterMenu(props: {
+  readonly menu: OneMenu;
+  readonly view: GraphFilters["thread"];
+  readonly files: ReadonlyMap<string, GraphFile>;
+  readonly total: number;
+  readonly onChange: (change: Partial<GraphFilters["thread"]>) => void;
+  readonly notion?: {
+    readonly count: number;
+    readonly isShown: boolean;
+    readonly onToggle: () => void;
+  };
+}) {
+  const { menu, view, files, total, onChange: setFilters, notion } = props;
+  const counts = filterCounts(files.values(), view);
   // Un type sans aucun fichier ici n'encombre pas la liste.
   const families = GRAPH_FAMILIES.filter(({ id }) => counts.families.has(id));
   // Seule dans sa famille, une division dirait deux fois la même chose, sauf éteinte : il faut pouvoir la rallumer.
@@ -343,18 +415,16 @@ function FilterMenu({ pane, scan, menu }: MenuProps) {
     .filter((extension) => isExtensionOn(extension, view));
   const lit = families.filter(({ id }) => view.families.includes(id));
 
-  const setFilters = (change: Partial<GraphFilters>) => setGraphFilters(pane, change);
   /** Un clic bascule un filtre, un Ctrl+clic l'isole. */
   const onToggle =
     (
       target: Parameters<typeof soloFilter>[1],
       among: ReadonlyArray<string>,
-      toggle: () => Partial<GraphFilters>,
+      toggle: () => Partial<GraphFilters["thread"]>,
     ) =>
     (alone: boolean) =>
       setFilters(alone ? soloFilter(view, target, among) : { before: null, ...toggle() });
-  // Tokens ne montre que des markdown.
-  const notionPages = byLinks && view.look !== "tokens" ? Object.keys(scan.links.notion).length : 0;
+  const notionPages = notion?.count ?? 0;
 
   return (
     <Menu {...menu}>
@@ -438,10 +508,10 @@ function FilterMenu({ pane, scan, menu }: MenuProps) {
           </MenuSub>
         ) : null}
         {notionPages > 0 || counts.places.size > 0 ? <MenuSeparator /> : null}
-        {notionPages > 0 ? (
+        {notion && notionPages > 0 ? (
           <FilterRow
-            checked={view.notion}
-            onToggle={() => setFilters({ notion: !view.notion })}
+            checked={notion.isShown}
+            onToggle={notion.onToggle}
             count={notionPages}
             swatch={
               <span
@@ -474,7 +544,7 @@ function FilterMenu({ pane, scan, menu }: MenuProps) {
           <MenuGroupLabel>
             <span className="flex pe-2">
               All files
-              <MenuItemDetail>{number(scan.files.size)}</MenuItemDetail>
+              <MenuItemDetail>{number(total)}</MenuItemDetail>
             </span>
           </MenuGroupLabel>
         </MenuGroup>
