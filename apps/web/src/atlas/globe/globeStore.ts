@@ -35,12 +35,12 @@ export const useGlobeData = create<{
 
 /** C'est le serveur qui décide quand interroger Tracklog : ces lectures-ci n'appellent pas Etsy. */
 const EVERY_MS = 60_000;
-const CHECKING_MS = 2000;
+const CHECKING_MS = 1000;
 let hurry = () => {};
 let shown: string | null = null;
 
-async function read(method: "GET" | "POST") {
-  const text = await atlasRequest("/api/atlas/globe", {}, { method })
+async function read(method: "GET" | "POST", params: Readonly<Record<string, string>> = {}) {
+  const text = await atlasRequest("/api/atlas/globe", params, { method })
     .then((response) => (response.ok ? response.text() : null))
     .catch(() => null);
   if (text === null) useGlobeData.setState({ isLost: true });
@@ -51,13 +51,16 @@ async function read(method: "GET" | "POST") {
 }
 
 export async function followGlobe(signal: AbortSignal) {
+  let isSettled = false;
   while (!signal.aborted) {
-    await read("GET");
-    // Sans réponse encore, ou pendant une lecture : on redemande vite.
-    const isSettled = useGlobeData.getState().data?.isChecking === false;
+    // Au repos, le serveur garde la question jusqu'à ce qu'une commande arrive : elle s'affiche tout de suite.
+    await read("GET", isSettled ? { wait: "1" } : {});
+    const { data, isLost } = useGlobeData.getState();
+    isSettled = !isLost && data?.isChecking === false && data.problem !== "off";
+    const isIdle = isLost ? data !== null : data?.problem === "off";
     await new Promise<void>((resolve) => {
       hurry = resolve;
-      setTimeout(resolve, isSettled ? EVERY_MS : CHECKING_MS);
+      setTimeout(resolve, isIdle ? EVERY_MS : CHECKING_MS);
     });
   }
 }

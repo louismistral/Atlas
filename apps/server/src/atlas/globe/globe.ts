@@ -1,8 +1,9 @@
-// oxlint-disable effecttsgo/global-date -- le jour du compteur d'appels, à partir de l'heure donnée.
+// oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- le jour du compteur d'appels, à partir de l'heure donnée.
 // [Atlas] A36 : ce que le globe sait des commandes, et quand il le relit. Tracklog a les accès aux boutiques et rend
 // les commandes et les totaux ; ici on les garde, on les place, et on compte les appels faits à Etsy.
 import type { GlobeData, GlobeDay, GlobeOrder, GlobeShop } from "@t3tools/contracts";
 
+import type { Line } from "./live.ts";
 import type { Address, Place } from "./places.ts";
 
 const MINUTE_MS = 60_000;
@@ -26,6 +27,8 @@ export interface GlobeState {
   readonly fullAt: number | null;
   readonly triedAt: number;
   readonly failed: boolean;
+  /** La dernière alerte d'Etsy déjà lue : quand Tracklog l'a reçue. */
+  readonly alertAt: number | null;
   /** Appels à Etsy faits sans que Louis clique, par jour. */
   readonly calls: { readonly day: string; readonly count: number };
 }
@@ -37,6 +40,7 @@ export const EMPTY_STATE: GlobeState = {
   fullAt: null,
   triedAt: 0,
   failed: false,
+  alertAt: null,
   calls: { day: "", count: 0 },
 };
 
@@ -48,6 +52,11 @@ type RawOrder = Omit<GlobeOrder, "shop" | "place"> & Address;
 interface Orders {
   readonly orders: ReadonlyArray<RawOrder>;
   readonly calls: number;
+}
+interface Alerts {
+  /** Quand la dernière alerte est arrivée. */
+  readonly at?: number | null;
+  readonly line?: Line;
 }
 export interface GlobeDeps {
   /** Une question à Tracklog. */
@@ -171,18 +180,46 @@ export function createGlobe(initial: GlobeState, deps: GlobeDeps) {
     await deps.save(state);
   };
 
-  const check = (isAsked: boolean) => {
-    if (running === null && (isAsked || isDue(state, deps.now())))
-      running = read(isAsked)
-        .catch(() => undefined)
-        .finally(() => {
-          running = null;
-        });
+  const watchers = new Set<() => void>();
+  const start = (isAsked: boolean) => {
+    running ??= read(isAsked)
+      .catch(() => undefined)
+      .finally(() => {
+        running = null;
+      });
+    for (const tell of watchers) tell();
     return running;
   };
+  const check = (isAsked: boolean) =>
+    isAsked || isDue(state, deps.now()) ? start(isAsked) : running;
+  /** Etsy prévient Tracklog de chaque commande payée : s'il y a du nouveau, relit sans attendre l'heure. */
+  const listen = async () => {
+    const answer = (await deps.ask({ alerts: true })) as Alerts;
+    const { at } = answer;
+    if (typeof at === "number" && at !== state.alertAt && !isOverLimit(state, deps.now())) {
+      state = { ...state, alertAt: at };
+      // Une lecture déjà partie a pu passer avant la commande.
+      if (running === null) void start(false);
+      else void running.then(() => start(false));
+    }
+    return answer.line ?? null;
+  };
+  /** Attend qu'une lecture commence, `ms` au plus. */
+  const change = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const tell = () => {
+        clearTimeout(timer);
+        watchers.delete(tell);
+        resolve();
+      };
+      const timer = setTimeout(tell, ms);
+      watchers.add(tell);
+    });
   return {
     /** Relit si c'est l'heure, ou tout de suite si Louis le demande. Une seule lecture à la fois. */
     check,
+    listen,
+    change,
     data: (): GlobeData => ({
       shops: state.shops,
       orders: state.orders,

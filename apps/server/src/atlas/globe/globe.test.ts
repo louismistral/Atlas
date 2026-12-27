@@ -6,6 +6,7 @@ import type { GlobeDay } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import { AUTO_LIMIT, createGlobe, EMPTY_STATE, type GlobeState, isDue } from "./globe.ts";
+import { createEar } from "./live.ts";
 import { findPlace, postalKey, readPlaces, readZipEntry } from "./places.ts";
 
 const MINUTE = 60_000;
@@ -29,6 +30,7 @@ function setup(ids: ReadonlyArray<string> = ["shop"]) {
     isSyncDown: false,
     asked: [] as Array<Readonly<Record<string, unknown>>>,
     located: 0,
+    alertAt: null as number | null,
     saved: EMPTY_STATE as GlobeState,
   };
   const days: ReadonlyArray<GlobeDay> = [["shop", "2026-12-25", 1, 12, 5]];
@@ -42,6 +44,7 @@ function setup(ids: ReadonlyArray<string> = ["shop"]) {
     ask: async (body) => {
       world.asked.push(body);
       if (world.isDown) throw new Error("down");
+      if (body.alerts === true) return { at: world.alertAt };
       if (body.sync === true) {
         if (world.isSyncDown) throw new Error("sync down");
         world.syncedAt = world.now;
@@ -104,22 +107,83 @@ describe("lecture", () => {
   });
 });
 
+describe("alertes d'Etsy", () => {
+  it("une alerte fait relire tout de suite, une seule fois, et rien d'autre n'appelle Etsy", async () => {
+    const { world, globe } = setup();
+    await globe.check(false);
+    world.asked = [];
+    world.now += MINUTE;
+    await globe.listen();
+    expect(world.asked).toEqual([{ alerts: true }]);
+    world.orders = [...world.orders, raw("c", world.now / 1000)];
+    world.alertAt = world.now;
+    await globe.listen();
+    await globe.check(false);
+    expect(globe.data().orders.map(({ id }) => id)).toEqual(["a", "b", "c"]);
+    expect(world.saved.alertAt).toBe(world.alertAt);
+    world.asked = [];
+    await globe.listen();
+    expect(globe.check(false)).toBeNull();
+    expect(world.asked).toEqual([{ alerts: true }]);
+  });
+  it("arrivée pendant une lecture, elle en demande une autre", async () => {
+    const { world, globe } = setup();
+    const first = globe.check(false);
+    world.alertAt = 1;
+    await globe.listen();
+    await first;
+    await globe.check(false);
+    expect(world.asked.filter(({ since }) => since !== undefined)).toHaveLength(2);
+  });
+  it("la ligne s'ouvre une fois, et chaque message fait aller voir", async () => {
+    const sent: string[] = [];
+    const line = Object.assign(new EventTarget(), {
+      send: (text: string) => void sent.push(text),
+      close: () => {},
+    });
+    const say = (event: string, topic = "realtime:t") =>
+      line.dispatchEvent(
+        new MessageEvent("message", { data: JSON.stringify({ topic, event, payload: {} }) }),
+      );
+    let heard = 0;
+    let opened = 0;
+    const ear = createEar(
+      async () => ((heard += 1), { url: "wss://x", topic: "t" }),
+      () => ((opened += 1), line as unknown as WebSocket),
+    );
+    await ear.keep();
+    line.dispatchEvent(new Event("open"));
+    expect(JSON.parse(sent[0]!)).toMatchObject({ topic: "realtime:t", event: "phx_join" });
+    say("phx_reply");
+    say("broadcast");
+    say("broadcast", "realtime:autre");
+    await ear.keep();
+    expect([heard, opened]).toEqual([3, 1]);
+    line.dispatchEvent(new Event("close"));
+  });
+});
+
 describe("appels à Etsy", () => {
   /** Panneau ouvert un jour entier : le globe est demandé toutes les 30 s, avec une commande de temps en temps. */
   const runDay = async (shops: ReadonlyArray<string>, everyHours: number, isSyncDown = false) => {
     const { world, globe } = setup(shops);
     world.isSyncDown = isSyncDown;
     for (let step = 0; step < 24 * 120; step += 1) {
-      if (step > 0 && step % (everyHours * 120) === 0)
+      if (step > 0 && step % (everyHours * 120) === 0) {
         world.orders = [...world.orders, raw(`n${step}`, world.now / 1000)];
+        world.alertAt = world.now;
+      }
+      await globe.listen();
       await globe.check(false);
       world.now += MINUTE / 2;
     }
     return world.saved.calls.count;
   };
 
-  it("une boutique : 144 lectures par jour, et une synchro par commande", async () => {
-    expect(await runDay(["a"], 6)).toBe(144 + 24 + 3 * 24);
+  it("une boutique : 144 lectures par jour, puis une lecture et une synchro par commande", async () => {
+    const count = await runDay(["a"], 6);
+    expect(count).toBeGreaterThanOrEqual(144 + 24 + 3 * 24);
+    expect(count).toBeLessThanOrEqual(144 + 24 + 3 * (24 + 1));
   });
   it("deux boutiques : jamais plus de 500, même avec une commande par heure ou une synchro en panne", async () => {
     for (const isSyncDown of [false, true])
@@ -196,6 +260,8 @@ describe("placement", () => {
 it("raccordé au serveur, et rien de privé dans le dépôt", () => {
   const read = (path: string) => NodeFS.readFileSync(new URL(path, import.meta.url), "utf8");
   expect(read("../../server.ts")).toContain("AtlasGlobeRoute.layer");
-  const sources = ["route.ts", "globe.ts", "places.ts"].map((name) => read(`./${name}`)).join("\n");
+  const sources = ["route.ts", "globe.ts", "places.ts", "live.ts"]
+    .map((name) => read(`./${name}`))
+    .join("\n");
   expect(sources).not.toMatch(/supabase|redline|file ?drawer/i);
 });

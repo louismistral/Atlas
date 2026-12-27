@@ -11,11 +11,14 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { HttpRouter, HttpServerResponse } from "effect/http";
+import * as Option from "effect/Option";
+import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import * as ServerConfig from "../../config.ts";
 import { authenticateRawRouteWithScope } from "../../http.ts";
+import { requestUrl } from "../../requestUrl.ts";
 import { createGlobe, EMPTY_STATE, type GlobeState } from "./globe.ts";
+import { createEar } from "./live.ts";
 import { locate } from "./places.ts";
 
 const keyFile = NodePath.join(NodeOS.homedir(), ".claude", "atlas", "tracklog.json");
@@ -43,7 +46,7 @@ async function open(dir: string) {
   const saved = await NodeFSP.readFile(file, "utf8")
     .then((text) => ({ ...EMPTY_STATE, ...(JSON.parse(text) as GlobeState) }))
     .catch(() => EMPTY_STATE);
-  return createGlobe(saved, {
+  const globe = createGlobe(saved, {
     now: () => Date.now(),
     locate: (addresses) => locate(NodePath.join(dir, "postal codes"), addresses),
     save: async (state) => {
@@ -65,13 +68,17 @@ async function open(dir: string) {
       return response.json();
     },
   });
+  return { ...globe, ear: createEar(globe.listen) };
 }
 
+/** Le panneau attend sa réponse jusqu'à ce qu'une lecture commence : une alerte s'y voit tout de suite. */
+const HOLD_MS = 25_000;
 let opened: ReturnType<typeof open> | null = null;
-async function answer(dir: string, isAsked: boolean) {
+async function answer(dir: string, isAsked: boolean, isWaiting: boolean) {
   if ((await readKey().catch(() => null)) === null) return JSON.stringify(OFF);
   const globe = await (opened ??= open(dir));
-  void globe.check(isAsked);
+  void globe.ear.keep();
+  if (globe.check(isAsked) === null && isWaiting) await globe.change(HOLD_MS);
   return JSON.stringify(globe.data());
 }
 
@@ -83,12 +90,15 @@ const globeRoute = (method: "GET" | "POST") =>
       yield* authenticateRawRouteWithScope(
         method === "POST" ? AuthOrchestrationOperateScope : AuthFilesystemReadScope,
       );
+      const request = yield* HttpServerRequest.HttpServerRequest;
       const { stateDir } = yield* ServerConfig.ServerConfig;
       const dir = NodePath.join(stateDir, "atlas-globe");
-      const body = yield* Effect.promise(() => answer(dir, method === "POST"));
+      const isWaiting =
+        Option.getOrUndefined(requestUrl(request))?.searchParams.has("wait") === true;
+      const body = yield* Effect.promise(() => answer(dir, method === "POST", isWaiting));
       return HttpServerResponse.text(body, { contentType: "application/json" });
     }),
   );
 
-/** GET : les données, relues si c'est l'heure. POST : relues tout de suite. */
+/** GET : les données, relues si c'est l'heure ; avec `wait`, seulement quand ça bouge. POST : relues tout de suite. */
 export const layer = Layer.mergeAll(globeRoute("GET"), globeRoute("POST"));
