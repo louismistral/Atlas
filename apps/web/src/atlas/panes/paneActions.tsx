@@ -11,6 +11,8 @@ import { useAtlasNormalMode } from "../modes/AtlasModes";
 
 // Les actions de la zone qui contient la vue, lues par les boutons de l'en-tête de la session.
 export const PaneActionsContext = createContext<{
+  /** Elle a la main : son en-tête et ses boutons sont dans la barre du haut. */
+  readonly isActive: boolean;
   readonly split: (dir: "row" | "col") => void;
   readonly addGraph: () => void; // [Atlas] A35
   readonly addGlobe: () => void; // [Atlas] A36
@@ -33,6 +35,8 @@ export function InTopBar({ children }: { readonly children: ReactNode }) {
 /** L'en-tête de la session ; son titre laisse la place de nos boutons, quatre avec le globe, que T3 ne compte pas. */
 export function AtlasTopBarHeader(props: ComponentProps<"header">) {
   const margin = useAtlasNormalMode() ? "[&>:last-child]:mr-24" : "[&>:last-child]:mr-32";
+  // Une session garde ses panneaux pendant qu'un graphe a la main, mais la barre du haut est à lui.
+  if (use(PaneActionsContext)?.isActive === false) return null;
   return (
     <InTopBar>
       <header {...props} className={cn(props.className, margin)} />

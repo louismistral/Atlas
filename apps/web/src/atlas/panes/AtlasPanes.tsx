@@ -1,12 +1,22 @@
 // [Atlas] A23 : zone des sessions divisée façon Blender. La zone active (la dernière cliquée) affiche
-// la vue normale de T3, celle de l'adresse, avec ses panneaux ; les autres montrent leur session comme
-// le side chat. À plusieurs zones, l'en-tête de la session active monte dans une barre du haut commune.
+// la vue normale de T3, celle de l'adresse, avec ses panneaux ; quand un graphe ou le globe a la main, la
+// dernière session active garde la sienne. Les autres montrent leur session comme le side chat. À plusieurs
+// zones, l'en-tête de la session active monte dans une barre du haut commune.
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useNavigate } from "@tanstack/react-router";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { XIcon } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  lazy,
+  Suspense,
+  use,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import { BackgroundThreadContext } from "../../components/chat/backgroundThread";
 import ChatView from "../../components/ChatView";
@@ -43,11 +53,13 @@ import {
   type PanesState,
   type PaneThread,
   insertAt,
+  isFrontLeaf,
   parsePanes,
   sameThread,
   setLeaf,
   setRatios,
   splitPane,
+  withRecent,
 } from "./panes";
 import { PaneActionsContext, TopBarContext } from "./paneActions";
 
@@ -81,6 +93,7 @@ interface Ctx {
   readonly state: PanesState;
   readonly save: (next: PanesState) => void;
   readonly routeThread: PaneThread | null;
+  readonly routeDraft: DraftId | null;
   readonly routeView: ReactNode;
   readonly activate: (leaf: LeafPane, refocus: boolean) => void;
   readonly addGraph: () => void;
@@ -114,7 +127,7 @@ export function AtlasPanes(props: {
   const lastRoute = useRef<string | null | undefined>(undefined);
   const { routeThread, routeDraft, routeGraph, routeGlobe } = props;
   const state = parsePanes(text, routeThread);
-  const save = (next: PanesState) => setText(JSON.stringify(next));
+  const save = (next: PanesState) => setText(JSON.stringify(withRecent(state, next)));
   const active = leaves(state.root).find((leaf) => leaf.id === state.active)!;
   const route: PaneContent = {
     thread: routeThread,
@@ -201,7 +214,7 @@ export function AtlasPanes(props: {
       shown === undefined
         ? addRight(state, { graph: folder }, { split: newId(), leaf: id })
         : setLeaf(state, id, { thread: null, graph: folder });
-    save({ root, active: from.id });
+    save({ root, active: from.id, recent: [from.id, id] });
     const pane = { id, folder };
     const panelRef = graphPanelRef(environmentId, id, topFolder(folder, projects));
     setGraphCamera(pane, null);
@@ -256,6 +269,7 @@ export function AtlasPanes(props: {
     state,
     save,
     routeThread,
+    routeDraft,
     routeView: props.children,
     activate,
     addGraph: openGraph,
@@ -429,16 +443,52 @@ function PaneNode({ pane, ctx }: { pane: Pane; ctx: Ctx }) {
   );
 }
 
+/** La vue entière d'une session, avec ses panneaux, comme `ThreadRouteView` la donnerait ; null : pas pour cette zone. */
+function useKeptSession({ thread, draft }: LeafPane, isFront: boolean) {
+  const draftId = draft === undefined ? null : DraftId.make(draft);
+  const unsent = useComposerDraftStore((store) =>
+    draftId === null ? null : store.getDraftSession(draftId),
+  );
+  const sent = useComposerDraftStore((store) =>
+    draftId === null ? null : store.getPromotedDraftRedirect(draftId),
+  );
+  if (!isFront) return null;
+  if (draftId !== null && unsent)
+    return (
+      <ChatView
+        key={draftId}
+        draftId={draftId}
+        environmentId={unsent.environmentId}
+        threadId={unsent.threadId}
+        routeKind="draft"
+        forceExpandedMobileComposer
+      />
+    );
+  const shown = thread ?? sent;
+  if (shown === null) return null;
+  return (
+    <ChatView
+      key={draftId ?? undefined}
+      environmentId={shown.environmentId as EnvironmentId}
+      threadId={shown.threadId as ThreadId}
+      routeKind="server"
+    />
+  );
+}
+
 function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
   const body = useRef<HTMLDivElement>(null);
   const composer = useComposerHandleContext();
   const shell = useThreadShell(leaf.thread as ScopedThreadRef | null);
+  const isBackground = use(BackgroundThreadContext);
+  const isFront = isFrontLeaf(ctx.state, leaf);
   const isActive = leaf.id === ctx.state.active;
+  const { routeThread, routeDraft } = ctx;
   const showsRoute =
-    isActive && (ctx.routeThread === null || sameThread(leaf.thread, ctx.routeThread));
+    isActive && (routeThread === null ? routeDraft !== null : sameThread(leaf.thread, routeThread));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- le clic dans la saisie d'une zone remplace sa vue : on rend le curseur à la nouvelle saisie
   useEffect(() => {
-    if (!showsRoute || leaf.graph !== undefined || leaf.globe) return;
+    if (!showsRoute) return;
     const asked = ctx.takeRefocus(leaf.id);
     if (asked === null) return;
     const { at } = asked;
@@ -450,11 +500,12 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
     ctx.save(splitPane(ctx.state, leaf.id, dir, { split: newId(), leaf: newId() }));
   // [Atlas] A36 : devant d'autres gens (mode normal), la zone du globe a l'air vide.
   const showsGlobe = !useAtlasNormalMode() && leaf.globe === true;
+  const kept = useKeptSession(leaf, isFront);
   let content: ReactNode;
   if (leaf.graph !== undefined) {
     content = (
       <Suspense fallback={null}>
-        <AtlasGraphPane id={leaf.id} folder={leaf.graph} active={isActive} />
+        <AtlasGraphPane id={leaf.id} folder={leaf.graph} active={isActive} front={isFront} />
       </Suspense>
     );
   } else if (showsGlobe) {
@@ -463,8 +514,15 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
         <AtlasGlobePane active={isActive} />
       </Suspense>
     );
-  } else if (showsRoute && !leaf.globe) {
-    content = ctx.routeView;
+  } else if (!leaf.globe && (showsRoute || kept !== null)) {
+    // La même place dans l'arbre dans les deux cas : la session n'est pas refaite quand un graphe prend la main.
+    content = (
+      <BackgroundThreadContext value={isBackground || !showsRoute}>
+        <ComposerHandleContext value={showsRoute ? composer : null}>
+          {showsRoute ? ctx.routeView : kept}
+        </ComposerHandleContext>
+      </BackgroundThreadContext>
+    );
   } else if (leaf.thread !== null) {
     content = (
       <BackgroundThreadContext value>
@@ -535,7 +593,11 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
       {/* Un clic n'importe où dans la zone la rend active (la dernière cliquée a la main). */}
       <div
         ref={body}
-        className="relative flex min-h-0 flex-1 flex-col"
+        className={cn(
+          "relative flex min-h-0 flex-1 flex-col",
+          // Les boutons d'un panneau ouvert sont fixés en haut de la fenêtre : la zone active y a les siens.
+          !isActive && "[&_.fixed[data-workspace-titlebar-controls]]:hidden",
+        )}
         onBlur={(event) => {
           if (showsRoute && event.target.closest(EDITABLE) !== null) ctx.keepCaret(leaf);
         }}
@@ -545,6 +607,7 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
       >
         <PaneActionsContext
           value={{
+            isActive,
             split,
             addGraph: ctx.addGraph,
             addGlobe: ctx.addGlobe,

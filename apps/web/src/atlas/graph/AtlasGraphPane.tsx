@@ -109,9 +109,11 @@ export default function AtlasGraphPane(
   props: GraphPane & {
     /** La zone a le focus : elle montre l'en-tête. */
     readonly active: boolean;
+    /** Le dernier graphe utilisé : lui seul garde son panneau latéral ouvert. */
+    readonly front: boolean;
   },
 ) {
-  const { id, folder, active } = props;
+  const { id, folder, active, front } = props;
   const environmentId = usePrimaryEnvironmentId();
   const single = use(TopBarContext) === undefined;
   const { thread, draft } = useGraphStore((state) => state.lastSession);
@@ -126,9 +128,10 @@ export default function AtlasGraphPane(
   const panel = useRightPanelStore((state) =>
     selectThreadRightPanelState(state.byThreadKey, panelRef),
   );
-  const shown = panel.isOpen
-    ? (panel.surfaces.find((surface) => surface.id === panel.activeSurfaceId) ?? null)
-    : null;
+  const shown =
+    panel.isOpen && front
+      ? (panel.surfaces.find((surface) => surface.id === panel.activeSurfaceId) ?? null)
+      : null;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const hasFiles = panel.surfaces.length > 0;
   const togglePanel = () => useRightPanelStore.getState().toggleVisibility(panelRef);

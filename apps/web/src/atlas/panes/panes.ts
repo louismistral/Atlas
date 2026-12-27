@@ -29,6 +29,8 @@ export type Pane =
 export interface PanesState {
   readonly root: Pane;
   readonly active: string;
+  /** Les zones, de la dernière active à la plus ancienne : voir `isFrontLeaf`. */
+  readonly recent?: ReadonlyArray<string>;
 }
 
 export const sameThread = (a: PaneThread | null, b: PaneThread | null) =>
@@ -81,6 +83,25 @@ export const setLeaf = (state: PanesState, id: string, content: PaneContent): Pa
   ...state,
   root: mapPane(state.root, id, () => ({ kind: "leaf", id, ...content })),
 });
+const typeOf = ({ graph, globe }: PaneContent) =>
+  graph !== undefined ? "graph" : globe ? "globe" : "session";
+/**
+ * La zone qui garde ses panneaux ouverts, une par type : la dernière active parmi les sessions, et la dernière parmi
+ * les graphes. Passer d'une session à un graphe ne ferme donc rien ; d'une session à une autre, si.
+ */
+export function isFrontLeaf(state: PanesState, leaf: Pane & { readonly kind: "leaf" }) {
+  const same = leaves(state.root).filter((other) => typeOf(other) === typeOf(leaf));
+  const last = [state.active, ...(state.recent ?? [])].find((id) =>
+    same.some((other) => other.id === id),
+  );
+  return leaf.id === (last ?? same[0]?.id);
+}
+/** `next`, avec sa zone active en tête des récentes. */
+export function withRecent(state: PanesState, next: PanesState): PanesState {
+  const known = new Set(leaves(next.root).map(({ id }) => id));
+  const order = [next.active, ...(next.recent ?? []), state.active, ...(state.recent ?? [])];
+  return { ...next, recent: [...new Set(order)].filter((id) => known.has(id)) };
+}
 /** Nom de ce qu'une zone montre ; null : rien. */
 export const contentKey = ({ thread, draft, graph, globe }: PaneContent) =>
   thread !== null

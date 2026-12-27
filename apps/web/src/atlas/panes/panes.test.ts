@@ -9,12 +9,14 @@ import {
   crossingSeparator,
   dragSeparator,
   insertAt,
+  isFrontLeaf,
   leaves,
   parsePanes,
   setLeaf,
   setRatio,
   setRatios,
   splitPane,
+  withRecent,
 } from "./panes";
 
 const T = { environmentId: "e", threadId: "t" };
@@ -47,6 +49,34 @@ it("un graphe se met à droite de toutes les zones, et une session peut le rempl
   expect(shown()).toEqual(["e:t", null, "draft:d"]);
   state = setLeaf(state, "c", { thread: T });
   expect(shown()).toEqual(["e:t", null, "e:t"]);
+});
+
+it("un panneau ouvert par type : passer d'une session à un graphe ne ferme rien, à une autre session si", () => {
+  let state = splitPane(parsePanes("", T), "main", "row", { split: "s1", leaf: "b" });
+  state = setLeaf(state, "b", { thread: { environmentId: "e", threadId: "u" } });
+  state = splitPane(state, "b", "row", { split: "s2", leaf: "g1" });
+  state = setLeaf(state, "g1", { thread: null, graph: "C:/a" });
+  state = splitPane(state, "g1", "row", { split: "s3", leaf: "g2" });
+  state = setLeaf(state, "g2", { thread: null, graph: "C:/b" });
+  const fronts = () =>
+    leaves(state.root)
+      .filter((leaf) => isFrontLeaf(state, leaf))
+      .map(({ id }) => id);
+  const click = (active: string) => (state = withRecent(state, { ...state, active }));
+  click("main");
+  expect(fronts()).toEqual(["main", "g2"]);
+  click("g1");
+  expect(fronts()).toEqual(["main", "g1"]);
+  click("b");
+  expect(fronts()).toEqual(["b", "g1"]);
+  click("g2");
+  expect(fronts()).toEqual(["b", "g2"]);
+  // Fermée, une zone n'est plus la dernière de rien ; et la suite survit à un redémarrage.
+  state = withRecent(state, closePane(state, "b"));
+  expect(state.recent).not.toContain("b");
+  expect(fronts()).toEqual(["main", "g2"]);
+  state = parsePanes(JSON.stringify(state), T);
+  expect(fronts()).toEqual(["main", "g2"]);
 });
 
 it("borne la taille d'une zone et relit un état abîmé comme une seule zone", () => {
