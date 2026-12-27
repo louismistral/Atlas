@@ -353,7 +353,8 @@ function FilterMenu({ pane, scan, menu }: MenuProps) {
     ) =>
     (alone: boolean) =>
       setFilters(alone ? soloFilter(view, target, among) : { before: null, ...toggle() });
-  const notionPages = Object.keys(scan.links.notion).length;
+  // Tokens ne montre que des markdown.
+  const notionPages = byLinks && view.look !== "tokens" ? Object.keys(scan.links.notion).length : 0;
 
   return (
     <Menu {...menu}>
@@ -436,8 +437,8 @@ function FilterMenu({ pane, scan, menu }: MenuProps) {
             </MenuSubPopup>
           </MenuSub>
         ) : null}
-        {(byLinks && notionPages > 0) || counts.places.size > 0 ? <MenuSeparator /> : null}
-        {byLinks && notionPages > 0 ? (
+        {notionPages > 0 || counts.places.size > 0 ? <MenuSeparator /> : null}
+        {notionPages > 0 ? (
           <FilterRow
             checked={view.notion}
             onToggle={() => setFilters({ notion: !view.notion })}

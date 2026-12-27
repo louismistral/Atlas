@@ -21,6 +21,7 @@ import { placeOrbits } from "./orbits";
 import { placeShells } from "./shells";
 import type { PlaceSpace } from "./space";
 import { SpaceCanvas } from "./SpaceCanvas";
+import { placeTokenCircle } from "./tokenCircle";
 import { placeWeb } from "./web";
 import { placeWheel } from "./wheel";
 
@@ -29,6 +30,7 @@ const FLAT: Record<FlatLookId, PlaceLook> = {
   constellation: placeConstellation,
   orbits: placeOrbits,
   linkCircle: placeLinkCircle,
+  tokens: placeTokenCircle,
 };
 const SPACE: Record<Exclude<SpaceLookId, "nerves">, PlaceSpace> = {
   wheel: placeWheel,

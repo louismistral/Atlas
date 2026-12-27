@@ -21,7 +21,8 @@ const folderOf = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf("/
 const nameOf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 
 export function readScan(scan: GraphScan, folder: string): GraphData {
-  const tree = sortFolder(scan.tree, folder, scan.repos);
+  const { tokens } = scan.links;
+  const tree = sortFolder(scan.tree, folder, scan.repos, tokens);
   const files = new Map<string, GraphFile>();
   const collect = ([, folders, own]: SortedFolder, prefix: string) => {
     for (const file of own) files.set(prefix + file.name, file);
@@ -31,7 +32,9 @@ export function readScan(scan: GraphScan, folder: string): GraphData {
   const linked = new Map([...files].filter(([path]) => graphIsMarkdown(path)));
   for (const [, path] of scan.links.links) {
     if (linked.has(path) || path.startsWith(NOTION)) continue;
-    const file = files.get(path) ?? sortFolder(["", [], [nameOf(path)]], folderOf(path))[2][0];
+    const name = nameOf(path);
+    const own = { [name]: tokens[path] ?? 0 };
+    const file = files.get(path) ?? sortFolder(["", [], [name]], folderOf(path), [], own)[2][0];
     if (file) linked.set(path, file);
   }
   return { ...scan, tree, files, linked, isDated: scan.tree[3] !== undefined };
@@ -132,7 +135,7 @@ export function linkGraph(data: GraphData, view: LinkFilters, extra: string | nu
     return {
       kind: page ? "notion" : "file",
       path,
-      name: page ? page.title || "Notion page" : name,
+      name: page ? page.title || (page.isDatabase ? "Notion database" : "Notion page") : name,
       level: index === main ? 0 : 1,
       parent: null,
       family: file?.family ?? null,
@@ -143,8 +146,8 @@ export function linkGraph(data: GraphData, view: LinkFilters, extra: string | nu
       x: 0,
       y: 0,
       degree: degrees[index]!,
-      ...(file && { born: file.born }),
-      ...(page && { url: page.url }),
+      ...(file && { born: file.born, tokens: file.tokens }),
+      ...(page && { url: page.url, isDatabase: page.isDatabase }),
     };
   });
   return { nodes, edges, links: pairs, main };

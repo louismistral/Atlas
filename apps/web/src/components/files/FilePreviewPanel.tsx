@@ -115,6 +115,7 @@ import { DelimitedTablePreview } from "./DelimitedTablePreview";
 import { PreviewImage } from "./PreviewImage";
 import FileBrowserPanel from "./FileBrowserPanel";
 import { FileExplorerPane } from "./FileExplorerPane";
+import { FileTokens } from "../../atlas/graph/tokens"; // [Atlas] A35
 import { FileBreadcrumbs } from "./FileBreadcrumbs";
 import { breadcrumbPathOf, retainedBreadcrumbTrail, trailChildOf } from "./filePath";
 import { ChunkedMarkdown } from "./ChunkedMarkdown";
@@ -1918,6 +1919,13 @@ function FilePreviewPanelContent({
               />
             </div>
           </ScrollArea>
+          {/* [Atlas] A35 : ce qu'un markdown coûte à lire pour un agent */}
+          {isMarkdown && file.data ? (
+            <FileTokens
+              text={file.data.contents}
+              bytes={file.data.truncated ? file.data.byteLength : null}
+            />
+          ) : null}
           {absolutePath &&
           (environmentId === primaryEnvironmentId ||
             environmentId === hostEnvironmentId ||

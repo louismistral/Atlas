@@ -33,7 +33,7 @@ import { createSpacePainter, EPOCH, KIND, project, type SpaceColors, turnOf } fr
 const REACH = 400;
 /** Le temps que les points mettent à rejoindre leur place dans un autre style, ou dans un autre dossier. */
 const STYLE_MS = 1100;
-const FOLDER_MS = 520;
+const FOLDER_MS = 800;
 /** Le zoom rejoint ce que demande la molette : les deux tiers du chemin en ce temps. */
 const ZOOM_MS = 70;
 /** Le calcul d'une toile à chaque image, le reste du temps va au dessin. */

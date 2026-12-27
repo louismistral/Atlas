@@ -92,8 +92,15 @@ export interface GraphNode {
   readonly degree?: number;
   /** Fichier : sa naissance, comme dans `GraphFile`. */
   readonly born?: number;
+  /** Ce que ses markdown montrés coûtent au modèle ; 0 ou rien : pas compté. */
+  readonly tokens?: number;
+  /** Rangé par dossiers : l'angle qu'il a pour lui, avec ce qu'il contient. */
+  readonly span?: number;
+  /** Rangé par dossiers : de son cercle au suivant. */
+  readonly gap?: number;
   /** Page Notion. */
   readonly url?: string;
+  readonly isDatabase?: boolean;
   /** Pendant un mouvement : son opacité, et s'il s'en va. */
   readonly alpha?: number;
   readonly leaving?: boolean;
@@ -140,6 +147,11 @@ export const childFolder = (folder: string, path: string) =>
 
 const MIN_RING_GAP = 92;
 const NODE_SPACING = 14;
+/**
+ * Le rayon d'un cercle, en écarts : le premier est plus près, le centre n'a pas de nom le long d'un rayon ; ses
+ * dossiers, les plus utiles pour se repérer, ont plus de place pour le leur.
+ */
+const ringOf = (level: number) => (level === 0 ? 0 : level === 1 ? 0.7 : level - 0.05);
 
 /**
  * Le dossier à mettre au centre pour montrer `path` : celui de la session s'il le contient, sinon son projet, sinon
@@ -161,7 +173,10 @@ interface GraphOpened {
   readonly selected?: string | null;
   readonly expanded?: ReadonlyArray<string>;
 }
-interface Draft extends Omit<GraphNode, "parent" | "angle" | "radius" | "x" | "y"> {
+interface Draft extends Omit<
+  GraphNode,
+  "parent" | "angle" | "span" | "gap" | "radius" | "x" | "y"
+> {
   readonly children: Draft[];
   weight: number;
 }
@@ -274,15 +289,21 @@ export function buildGraph(
     selected !== null && (path === "" || path === selected || selected.startsWith(`${path}/`));
   const filesOf = (folder: SortedFolder, prefix: string) =>
     folder[2].filter((file) => isShown(file, view) || prefix + file.name === selected);
-  const counts = new Map<SortedFolder, number>();
-  const count = (folder: SortedFolder, prefix: string): number => {
-    const total =
-      folder[1].reduce((sum, child) => sum + count(child, `${prefix}${child[0]}/`), 0) +
-      filesOf(folder, prefix).length;
-    counts.set(folder, total);
-    return total;
+  const totals = new Map<SortedFolder, { readonly count: number; readonly tokens: number }>();
+  const total = (folder: SortedFolder, prefix: string) => {
+    const files = filesOf(folder, prefix);
+    let count = files.length;
+    let tokens = files.reduce((sum, file) => sum + file.tokens, 0);
+    for (const child of folder[1]) {
+      const inside = total(child, `${prefix}${child[0]}/`);
+      count += inside.count;
+      tokens += inside.tokens;
+    }
+    const own = { count, tokens };
+    totals.set(folder, own);
+    return own;
   };
-  count(tree, "");
+  total(tree, "");
 
   const draft = (folder: SortedFolder, path: string, level: number): Draft => {
     const open = level < view.depth || (path !== selected && holdsSelected(path));
@@ -290,13 +311,14 @@ export function buildGraph(
     const children: Draft[] = [];
     if (open) {
       for (const child of folder[1])
-        if (counts.get(child)! > 0 || holdsSelected(prefix + child[0]))
+        if (totals.get(child)!.count > 0 || holdsSelected(prefix + child[0]))
           children.push(draft(child, prefix + child[0], level + 1));
       const files = filesOf(folder, prefix);
-      const leaf = { level: level + 1, open: false, children: [], weight: 1 / (level + 1) };
+      const leaf = { level: level + 1, open: false, children: [], weight: 1 / ringOf(level + 1) };
       const isBundled = children.length + files.length > view.bundle && !expanded.includes(path);
       const apart = isBundled ? files.filter(({ name }) => prefix + name === selected) : files;
-      const bundled = files.length - apart.length;
+      const hidden = isBundled ? files.filter(({ name }) => prefix + name !== selected) : [];
+      const bundled = hidden.length;
       if (bundled > 0)
         children.push({
           ...leaf,
@@ -305,8 +327,9 @@ export function buildGraph(
           name: `+${bundled.toLocaleString("en-US")}`,
           family: null,
           count: bundled,
+          tokens: hidden.reduce((sum, file) => sum + file.tokens, 0),
         });
-      for (const { name, family, born } of apart)
+      for (const { name, family, born, tokens } of apart)
         children.push({
           ...leaf,
           kind: "file",
@@ -314,11 +337,12 @@ export function buildGraph(
           name,
           family,
           born,
+          tokens,
           count: 1,
         });
     }
     // Un point du cercle n a besoin de n fois moins d'angle qu'un point du premier cercle.
-    const own = 1 / Math.max(level, 1);
+    const own = 1 / ringOf(Math.max(level, 1));
     const weight = Math.max(
       children.reduce((sum, child) => sum + child.weight, 0),
       own,
@@ -330,7 +354,7 @@ export function buildGraph(
       level,
       family: null,
       open,
-      count: counts.get(folder)!,
+      ...totals.get(folder)!,
       children,
       weight,
     };
@@ -342,11 +366,13 @@ export function buildGraph(
   const place = (item: Draft, parent: GraphNode | null, start: number, span: number) => {
     const { children, weight: _weight, ...rest } = item;
     const angle = start + span / 2;
-    const radius = item.level * gap;
+    const radius = ringOf(item.level) * gap;
     const node: GraphNode = {
       ...rest,
       parent,
       angle,
+      span,
+      gap: (ringOf(item.level + 1) - ringOf(item.level)) * gap,
       radius,
       x: Math.cos(angle) * radius,
       y: Math.sin(angle) * radius,

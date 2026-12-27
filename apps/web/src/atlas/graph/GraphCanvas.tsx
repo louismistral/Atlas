@@ -9,116 +9,60 @@ import {
   clampScale,
   fitCamera,
   fitReach,
+  fitRound,
   type GraphCamera,
   keepInPlace,
   zoomCamera,
 } from "./camera";
 import { type Colors, ColorSwatches, createFileColor, readColors } from "./colors";
-import { type GraphFilters, type GraphNode } from "./graph";
+import type { GraphNode } from "./graph";
 import { setGraphCamera, useGraphCamera, useGraphView } from "./graphStore";
 import { type GraphData, linkSide } from "./links";
 import type { GraphLook } from "./looks/look";
 import { type GraphScene, moveScene, sceneOf } from "./motion";
 import { createTaken, textWidth } from "./names";
 import { type NodeActions, NodeHint, useNodeClicks } from "./nodeClicks";
+import {
+  clearCanvas,
+  drawCross,
+  drawEdges,
+  type Highlight,
+  highlight,
+  isPassage,
+  NEAR,
+  type Picture,
+  screenOf,
+  type Size,
+  TRAIL,
+  WITHIN,
+} from "./picture";
+import {
+  drawQuiet,
+  placeQuietNames,
+  quietLength,
+  quietNameAt,
+  type QuietNames,
+  quietSize,
+} from "./quiet";
 import type { GraphEdge } from "./simulation";
 import { birthsOf, createPast, type Past, timeOf, today, useGraphTimes } from "./time";
 
 const HIT_SLOP = 10;
-const EDGES_AT_ONCE = 200;
-/** Au-delà, les fichiers sont reliés par des traits droits : une courbe coûte dix fois plus à dessiner. */
-const DENSE = 1500;
 /** Le temps que les nœuds mettent à rejoindre leur place. */
 const MOVE_MS = 240;
+/** Et d'un dossier à l'autre : le temps de voir ce qui part et ce qui arrive. */
+const TRAVEL_MS = 620;
 /** Le zoom rejoint ce que demande la molette : les deux tiers du chemin en ce temps. */
 const ZOOM_MS = 70;
-/** Ce qui n'est pas lié au nœud mis en avant : quand on le survole, et plus doucement tant qu'il est sélectionné. */
-const HOVERED = { node: 0.2, branch: 0.1, link: 0.12 };
-const SELECTED = { node: 0.5, branch: 0.2, link: 0.25 };
 
 const keyOf = ({ kind, path }: GraphNode) => `${kind}:${path}`;
-function baseSize({ kind, level, degree }: GraphNode) {
-  if (level === 0) return 12;
-  if (degree !== undefined) return Math.min(10, 4 + Math.sqrt(degree) * 0.8);
-  return kind === "file" ? 4.5 : kind === "more" ? 9 : 5.5;
-}
-const nodeSize = (node: GraphNode, scale: number) =>
-  baseSize(node) * Math.max(0.55, Math.min(1.25, scale));
+/** Placé par les liens : plus gros quand il en a plus. */
+const linkedSize = ({ level, degree = 0 }: GraphNode, scale: number) =>
+  (level === 0 ? 12 : Math.min(10, 4 + Math.sqrt(degree) * 0.8)) *
+  Math.max(0.55, Math.min(1.25, scale));
 
 const isAt = ({ kind, path }: GraphNode, selected: string | null) =>
   path === selected && (kind === "file" || kind === "folder");
-
-/** Un nœud mis en avant, ses dossiers, ce qu'il contient et ce qui lui est lié : un nombre par nœud. */
-const TRAIL = 1;
-const WITHIN = 2;
-const NEAR = 4;
-const REACHED = 8;
-
-/** Ce qu'on dessine, à l'arrivée d'un mouvement. Les numéros valent aussi pendant : les nœuds y gardent le leur. */
-interface Picture {
-  readonly nodes: ReadonlyArray<GraphNode>;
-  readonly edges: ReadonlyArray<GraphEdge>;
-  readonly view: Pick<GraphFilters, "mode" | "direction" | "showFolders" | "color">;
-  /** Numéro du nœud survolé, et du sélectionné ; -1 : aucun. */
-  readonly hovered: number;
-  readonly target: number;
-}
-type Size = { readonly width: number; readonly height: number };
-
-/** Sans `showFolders`, un dossier ouvert n'est qu'un passage ; fermé, il reste : il tient lieu de ses fichiers. */
-const isPassage = ({ kind, open, level }: GraphNode, showFolders: boolean) =>
-  !showFolders && kind === "folder" && open && level > 0;
-
-function highlight({ nodes, edges, view, hovered, target }: Picture) {
-  const focus = hovered === -1 ? target : hovered;
-  const marks = new Uint8Array(nodes.length);
-  const mark = (index: number, bit: number) => {
-    marks[index]! |= bit;
-  };
-  const strong: GraphEdge[] = [];
-  const faint: GraphEdge[] = [];
-  for (const edge of edges) {
-    const side = linkSide(edge, focus);
-    (side ? strong : faint).push(edge);
-    if (side) mark(side.other, NEAR);
-    mark(edge.from, REACHED);
-    mark(edge.to, REACHED);
-  }
-  if (focus !== -1) {
-    const numbers = new Map(nodes.map((node, index) => [node, index]));
-    for (let node = nodes[focus] ?? null; node; node = node.parent) mark(numbers.get(node)!, TRAIL);
-    // Un dossier survolé garde tout ce qu'il contient. Un parent vient toujours avant ses enfants.
-    mark(focus, WITHIN);
-    nodes.forEach(({ parent }, index) => {
-      if (parent && marks[numbers.get(parent)!]! & WITHIN) mark(index, WITHIN);
-    });
-  }
-  const byLinks = view.mode === "links";
-  const isPartial = byLinks && view.direction !== "both" && edges.length > 0;
-  const has = (index: number, bits: number) => ((marks[index] ?? 0) & bits) !== 0;
-  return {
-    focus,
-    strong,
-    faint,
-    has,
-    dim: hovered === -1 ? SELECTED : HOVERED,
-    /** Un nœud mis en avant efface ceux qui ne lui sont pas liés ; suivre un sens, ceux qu'on n'atteint pas. */
-    isDim: (node: GraphNode, index: number) =>
-      focus === -1
-        ? isPartial && node.level > 0 && !has(index, REACHED)
-        : !has(index, TRAIL | WITHIN | NEAR),
-    /** Le dossier d'un fichier mis en avant se montre quand même. */
-    isDrawn: (node: GraphNode, index: number) =>
-      has(index, TRAIL) || !isPassage(node, view.showFolders),
-  };
-}
-type Highlight = ReturnType<typeof highlight>;
-
-const screenOf = (camera: GraphCamera, { width, height }: Size) => ({
-  centerX: width / 2 - camera.x * camera.scale,
-  centerY: height / 2 - camera.y * camera.scale,
-  scale: camera.scale,
-});
 
 interface GraphLabel {
   readonly index: number;
@@ -128,55 +72,46 @@ interface GraphLabel {
   readonly left: number;
   readonly top: number;
 }
-/** Les noms qui se chevaucheraient attendent le zoom ; la branche survolée et les dossiers passent d'abord. */
+/** Placés par les liens : les noms qui se chevaucheraient attendent le zoom, les plus liés passent d'abord. */
 function placeLabels(
   context: CanvasRenderingContext2D,
-  { nodes, view, target }: Picture,
-  { has, isDim, isDrawn }: Highlight,
+  { nodes, target }: Pick<Picture, "nodes" | "target">,
+  { has, isDim }: Highlight,
   camera: GraphCamera,
   size: Size,
 ): GraphLabel[] {
   const { centerX, centerY, scale } = screenOf(camera, size);
-  const byLinks = view.mode === "links";
   const fontFamily = getComputedStyle(context.canvas).fontFamily;
   const fontSize = Math.max(10, Math.min(13, 11 * scale));
   const rankOf = (node: GraphNode, index: number) => {
+    const degree = node.degree ?? 0;
     if (has(index, TRAIL) || index === target) return node.level;
-    if (isDim(node, index)) return 1000 + node.level - (node.degree ?? 0);
-    if (byLinks) return node.level === 0 ? 1 : (has(index, NEAR) ? 100 : 200) - (node.degree ?? 0);
-    return (node.kind === "file" ? 200 : 100) + node.level;
+    if (isDim(node, index)) return 1000 + node.level - degree;
+    return node.level === 0 ? 1 : (has(index, NEAR) ? 100 : 200) - degree;
   };
   const named: Array<{ node: GraphNode; index: number; x: number; y: number; rank: number }> = [];
   nodes.forEach((node, index) => {
     const x = centerX + node.x * scale;
     const y = centerY + node.y * scale;
     if (x < -60 || y < -20 || x > size.width + 60 || y > size.height + 20) return;
-    if (node.alpha === 0 || !isDrawn(node, index)) return;
+    if (node.alpha === 0) return;
     const rank = rankOf(node, index);
-    // De loin, un grand graphe de liens ne nomme que ses fichiers les plus liés ; zoomer montre les autres.
-    if (!byLinks || scale > 0.5 || (node.degree ?? 0) >= 4 / scale || rank < 100)
+    // De loin, un grand graphe ne nomme que ses fichiers les plus liés ; zoomer montre les autres.
+    if (scale > 0.5 || (node.degree ?? 0) >= 4 / scale || rank < 100)
       named.push({ node, index, x, y, rank });
   });
   const taken = createTaken(fontSize + 2);
   const labels: GraphLabel[] = [];
   for (const { node, index, x, y } of named.toSorted((a, b) => a.rank - b.rank)) {
     const lit = has(index, TRAIL);
-    const radius = nodeSize(node, scale);
-    const centered = byLinks || node.level === 0;
-    const isLeft = !centered && Math.cos(node.angle) < -0.05;
-    const edge = centered ? 0 : isLeft ? -radius - 5 : radius + 5;
-    const top = centered ? radius + 11 : 0;
+    const top = linkedSize(node, scale) + 11;
     // Le nom commence déjà dans un autre : inutile de le mesurer, c'est ce qui coûte.
-    if (!lit && taken.covers(x + edge, y + top)) continue;
+    if (!lit && taken.covers(x, y + top)) continue;
     const longest = lit || node.level === 0 ? 60 : 26;
-    const name = node.name.length > longest ? `${node.name.slice(0, longest - 1)}…` : node.name;
-    const text =
-      node.kind === "folder" && !node.open
-        ? `${name} · ${node.count.toLocaleString("en-US")}`
-        : name;
-    const font = `${node.level > 0 && node.kind !== "folder" ? 400 : 600} ${node.level === 0 ? 13 : fontSize}px ${fontFamily}`;
+    const text = node.name.length > longest ? `${node.name.slice(0, longest - 1)}…` : node.name;
+    const font = `${node.level > 0 ? 400 : 600} ${node.level === 0 ? 13 : fontSize}px ${fontFamily}`;
     const width = textWidth(context, font, text);
-    const left = centered ? -width / 2 : isLeft ? edge - width : edge;
+    const left = -width / 2;
     const box = [
       x + left - 2,
       y + top - fontSize / 2 - 1,
@@ -190,203 +125,80 @@ function placeLabels(
   return labels;
 }
 
-/** Rend le nombre de pixels par point. */
-function clearCanvas(context: CanvasRenderingContext2D, { width, height }: Size) {
-  const { canvas } = context;
-  const ratio = window.devicePixelRatio || 1;
-  const [pixelsX, pixelsY] = [Math.round(width * ratio), Math.round(height * ratio)];
-  if (canvas.width !== pixelsX) canvas.width = pixelsX;
-  if (canvas.height !== pixelsY) canvas.height = pixelsY;
-  context.setTransform(ratio, 0, 0, ratio, 0, 0);
-  context.globalAlpha = 1;
-  context.clearRect(0, 0, width, height);
-  return ratio;
+/** Une page Notion est un « N » ; une base de données, un petit tableau. */
+function drawNotion(
+  context: CanvasRenderingContext2D,
+  colors: Colors,
+  { isDatabase }: GraphNode,
+  x: number,
+  y: number,
+  radius: number,
+) {
+  context.beginPath();
+  context.roundRect(x - radius, y - radius, radius * 2, radius * 2, radius * 0.35);
+  context.fillStyle = colors.background;
+  context.fill();
+  if (isDatabase) {
+    const line = y - radius * 0.3;
+    context.moveTo(x - radius, line);
+    context.lineTo(x + radius, line);
+    context.moveTo(x - radius * 0.15, line);
+    context.lineTo(x - radius * 0.15, y + radius);
+  }
+  context.strokeStyle = colors.foreground;
+  context.lineWidth = 1.2;
+  context.stroke();
+  if (isDatabase) return;
+  context.font = `700 ${radius * 1.5}px ${getComputedStyle(context.canvas).fontFamily}`;
+  context.textAlign = "center";
+  context.textBaseline = "middle";
+  context.fillStyle = colors.foreground;
+  context.fillText("N", x, y + radius * 0.1);
+  context.textAlign = "start";
 }
 
-/** `nodes` : ceux du dessin ou, pendant un mouvement, leurs copies en route. */
-function draw(
+/** Le graphe placé par les liens. `nodes` : ceux du dessin ou, à une date passée, leurs copies. */
+function drawLinked(
   context: CanvasRenderingContext2D,
   colors: Colors,
   nodes: ReadonlyArray<GraphNode>,
   { view, target }: Picture,
-  { focus, strong, faint, has, dim, isDim, isDrawn }: Highlight,
+  lit: Highlight,
   labels: ReadonlyArray<GraphLabel>,
   camera: GraphCamera,
   size: Size,
   day: number,
 ) {
+  const { has, dim, isDim } = lit;
   const { width, height } = size;
-  const { centerX, centerY, scale } = screenOf(camera, size);
-  const { canvas } = context;
+  const screen = screenOf(camera, size);
+  const { centerX, centerY, scale } = screen;
   const fileColor = createFileColor(colors, view.color, day);
   clearCanvas(context, size);
-  const circle = (x: number, y: number, radius: number) => {
-    context.beginPath();
-    context.arc(x, y, radius, 0, 2 * Math.PI);
-  };
-
-  const byLinks = view.mode === "links";
-  if (!byLinks) {
-    // Un cercle par niveau ; pendant un mouvement, celui de son nœud le plus loin.
-    const rings: number[] = [];
-    for (const { level, radius, leaving } of nodes)
-      if (!leaving) rings[level] = Math.max(rings[level] ?? 0, radius);
-    context.strokeStyle = colors.border;
-    context.lineWidth = 1;
-    for (const radius of rings.slice(1)) {
-      circle(centerX, centerY, radius * scale);
-      context.stroke();
-    }
-  }
-
-  const isDense = nodes.length > DENSE;
-  const drawBranch = (node: GraphNode, parent: GraphNode) => {
-    const [startX, startY] = [centerX + parent.x * scale, centerY + parent.y * scale];
-    const [endX, endY] = [centerX + node.x * scale, centerY + node.y * scale];
-    if (
-      Math.max(startX, endX) < 0 ||
-      Math.max(startY, endY) < 0 ||
-      Math.min(startX, endX) > width ||
-      Math.min(startY, endY) > height
-    )
-      return;
-    const middle = ((parent.radius + node.radius) / 2) * scale;
-    context.beginPath();
-    context.moveTo(startX, startY);
-    if (parent.level === 0 || (isDense && node.kind !== "folder")) context.lineTo(endX, endY);
-    else
-      context.bezierCurveTo(
-        centerX + Math.cos(parent.angle) * middle,
-        centerY + Math.sin(parent.angle) * middle,
-        centerX + Math.cos(node.angle) * middle,
-        centerY + Math.sin(node.angle) * middle,
-        endX,
-        endY,
-      );
-    context.stroke();
-  };
-  context.strokeStyle = colors.muted;
-  context.lineWidth = 1;
-  nodes.forEach((node, index) => {
-    if (!node.parent || node.alpha === 0 || has(index, TRAIL)) return;
-    context.globalAlpha =
-      (focus !== -1 && !has(index, WITHIN) ? dim.branch : 0.32) * (node.alpha ?? 1);
-    drawBranch(node, node.parent);
-  });
-  context.strokeStyle = colors.foreground;
-  context.lineWidth = 1.6;
-  for (let node = nodes[focus] ?? null; node?.parent; node = node.parent) {
-    context.globalAlpha = node.alpha ?? 1;
-    drawBranch(node, node.parent);
-  }
-  context.globalAlpha = 1;
-
-  const drawEdges = (drawn: ReadonlyArray<GraphEdge>, arrows: boolean) => {
-    const lines = new Path2D();
-    const heads = new Path2D();
-    const arrow = (node: GraphNode, fromX: number, fromY: number) => {
-      const x = centerX + node.x * scale;
-      const y = centerY + node.y * scale;
-      const angle = Math.atan2(y - fromY, x - fromX);
-      const gap = nodeSize(node, scale) + 1.5;
-      const point = (distance: number, side: number): [number, number] => [
-        x - Math.cos(angle) * distance + Math.sin(angle) * side,
-        y - Math.sin(angle) * distance - Math.cos(angle) * side,
-      ];
-      const length = 7 * Math.max(0.7, Math.min(1.2, scale));
-      heads.moveTo(...point(gap, 0));
-      heads.lineTo(...point(gap + length, length * 0.42));
-      heads.lineTo(...point(gap + length, -length * 0.42));
-      heads.closePath();
-    };
-    for (const { from, to, both } of drawn) {
-      const [a, b] = [nodes[from]!, nodes[to]!];
-      if (a.alpha === 0 || b.alpha === 0) continue;
-      // Par-dessus l'arbre, un lien passe vers le centre : il ne se confond pas avec les branches.
-      const bend = byLinks ? 0.5 : 0.28;
-      const middleX = centerX + (a.x + b.x) * bend * scale;
-      const middleY = centerY + (a.y + b.y) * bend * scale;
-      lines.moveTo(centerX + a.x * scale, centerY + a.y * scale);
-      const end: [number, number] = [centerX + b.x * scale, centerY + b.y * scale];
-      if (byLinks) lines.lineTo(...end);
-      else lines.quadraticCurveTo(middleX, middleY, ...end);
-      if (!arrows) continue;
-      arrow(b, middleX, middleY);
-      if (both) arrow(a, middleX, middleY);
-    }
-    context.stroke(lines);
-    // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- le `fill` d'un canvas, pas d'un tableau
-    context.fill(heads);
-  };
-  context.strokeStyle = colors.link;
-  context.fillStyle = colors.link;
-  context.lineWidth = 1;
-  context.globalAlpha = focus === -1 ? 0.45 : dim.link;
-  // Par paquets : un seul tracé de milliers de traits coûte bien plus cher.
-  for (let start = 0; start < faint.length; start += EDGES_AT_ONCE)
-    drawEdges(faint.slice(start, start + EDGES_AT_ONCE), scale > 0.55 && dim !== HOVERED);
-  context.lineWidth = 1.5;
-  context.globalAlpha = 0.95;
-  drawEdges(strong, true);
-
-  const aimed = nodes[target];
-  if (aimed) {
-    const x = centerX + aimed.x * scale;
-    const y = centerY + aimed.y * scale;
-    context.beginPath();
-    context.moveTo(x, 0);
-    context.lineTo(x, height);
-    context.moveTo(0, y);
-    context.lineTo(width, y);
-    context.strokeStyle = colors.foreground;
-    context.lineWidth = 1;
-    context.globalAlpha = 0.4;
-    context.stroke();
-  }
-
-  const fontFamily = getComputedStyle(canvas).fontFamily;
+  drawEdges(context, colors, nodes, lit, screen, 0.5, (node) => linkedSize(node, scale));
+  drawCross(context, colors, nodes[target], screen, size);
   nodes.forEach((node, index) => {
     if (node.alpha === 0) return;
     const x = centerX + node.x * scale;
     const y = centerY + node.y * scale;
-    if (x < -20 || y < -20 || x > width + 20 || y > height + 20 || !isDrawn(node, index)) return;
-    const radius = nodeSize(node, scale);
+    if (x < -20 || y < -20 || x > width + 20 || y > height + 20) return;
+    const radius = linkedSize(node, scale);
     context.globalAlpha = (isDim(node, index) ? dim.node : 1) * (node.alpha ?? 1);
     if (index === target) {
-      circle(x, y, radius + 3);
+      context.beginPath();
+      context.arc(x, y, radius + 3, 0, 2 * Math.PI);
       context.strokeStyle = colors.foreground;
       context.lineWidth = 1.5;
       context.stroke();
     }
     if (node.kind === "notion") {
-      context.beginPath();
-      context.roundRect(x - radius, y - radius, radius * 2, radius * 2, radius * 0.35);
-      context.fillStyle = colors.background;
-      context.fill();
-      context.strokeStyle = colors.foreground;
-      context.lineWidth = 1.2;
-      context.stroke();
-      context.font = `700 ${radius * 1.5}px ${fontFamily}`;
-      context.textAlign = "center";
-      context.textBaseline = "middle";
-      context.fillStyle = colors.foreground;
-      context.fillText("N", x, y + radius * 0.1);
-      context.textAlign = "start";
+      drawNotion(context, colors, node, x, y, radius);
       return;
     }
-    circle(x, y, radius);
-    if (node.kind === "file") {
-      context.fillStyle = fileColor(node);
-      context.fill();
-      return;
-    }
-    context.fillStyle = node.kind === "more" || node.open ? colors.background : colors.foreground;
+    context.beginPath();
+    context.arc(x, y, radius, 0, 2 * Math.PI);
+    context.fillStyle = fileColor(node);
     context.fill();
-    context.strokeStyle = node.kind === "more" ? colors.muted : colors.foreground;
-    context.lineWidth = 1.6;
-    context.setLineDash(node.kind === "more" ? [3, 2] : []);
-    context.stroke();
-    context.setLineDash([]);
   });
 
   context.textBaseline = "middle";
@@ -453,12 +265,19 @@ function drawLook(
 /** Les derniers nœuds reçus, ce qui est à l'écran et, tant qu'ils bougent, le mouvement qui y mène. */
 interface Shown {
   readonly nodes: ReadonlyArray<GraphNode>;
+  readonly folder: string;
   readonly scene: GraphScene;
   readonly move?: {
     readonly moveTo: (part: number) => void;
     readonly start: number;
+    readonly length: number;
     readonly from: GraphCamera;
   };
+}
+/** Le nœud dont les voisins sont nommés, et les noms à l'écran : cliquer dessus vaut cliquer sur leur nœud. */
+interface Names {
+  readonly anchor: number;
+  readonly shown: { current: QuietNames | null };
 }
 /** Dessine, image par image tant que les nœuds bougent ; rend de quoi arrêter. */
 function present(
@@ -473,12 +292,14 @@ function present(
     readonly isFixed: boolean;
     readonly shown: { current: Shown | null };
     readonly drawn: { current: GraphCamera };
-    readonly zooming: { readonly current: unknown };
+    /** Un geste en cours : le zoom, ou le graphe qu'on fait glisser. */
+    readonly gestures: ReadonlyArray<{ readonly current: unknown }>;
   },
   look: GraphLook | undefined,
+  names: Names,
 ) {
   const { nodes, view } = picture;
-  const { folder, isFixed, shown, drawn, zooming } = state;
+  const { folder, isFixed, shown, drawn, gestures } = state;
   const now = performance.now();
   const last = shown.current;
   if (last?.nodes !== nodes) {
@@ -488,24 +309,38 @@ function present(
       (view.mode === "folders" || look !== undefined) &&
       !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const move = isMoving ? moveScene(last.scene, scene) : null;
+    const length = last?.folder === folder ? MOVE_MS : TRAVEL_MS;
+    const { current: from } = drawn;
     shown.current = move
-      ? { nodes, scene: move.scene, move: { moveTo: move.moveTo, start: now, from: drawn.current } }
-      : { nodes, scene };
+      ? {
+          nodes,
+          folder,
+          scene: move.scene,
+          move: { moveTo: move.moveTo, start: now, length, from },
+        }
+      : { nodes, folder, scene };
   }
   const lit = highlight(picture);
-  const labels = look ? [] : placeLabels(context, picture, lit, camera, size);
+  const isQuiet = !look && view.mode === "folders";
+  const quiet = isQuiet ? placeQuietNames(context, picture, lit, camera, size, names.anchor) : null;
+  names.shown.current = quiet;
+  const labels = look || quiet ? [] : placeLabels(context, picture, lit, camera, size);
   let frame = 0;
   const paint = (time: number) => {
     const { scene, move } = shown.current!;
-    const part = move ? Math.min(1, Math.max(0, time - move.start) / MOVE_MS) : 1;
-    const eased = 1 - (1 - part) ** 3;
+    const part = move ? Math.min(1, Math.max(0, time - move.start) / move.length) : 1;
+    // D'un dossier à l'autre, il part doucement aussi : on suit des yeux d'où vient chaque nœud.
+    const eased =
+      move?.length === TRAVEL_MS && part < 0.5
+        ? 4 * part ** 3
+        : 1 - (move?.length === TRAVEL_MS ? 4 : 1) * (1 - part) ** 3;
     drawn.current = move && !isFixed ? betweenCameras(move.from, camera, eased) : camera;
     if (move && part < 1) {
       move.moveTo(eased);
       frame = requestAnimationFrame(paint);
-    } else shown.current = { nodes, scene: move ? sceneOf(nodes, folder) : scene };
+    } else shown.current = { nodes, folder, scene: move ? sceneOf(nodes, folder) : scene };
     const placed = part < 1 ? scene.nodes : nodes;
-    const isMoving = part < 1 || zooming.current !== null;
+    const isMoving = part < 1 || gestures.some(({ current }) => current !== null);
     const day = today();
     if (look)
       drawLook(
@@ -521,7 +356,9 @@ function present(
         size,
         day,
       );
-    else draw(context, colors, placed, picture, lit, labels, drawn.current, size, day);
+    else if (quiet)
+      drawQuiet(context, colors, placed, picture, lit, quiet, drawn.current, size, day, isMoving);
+    else drawLinked(context, colors, placed, picture, lit, labels, drawn.current, size, day);
   };
   paint(now);
   return () => cancelAnimationFrame(frame);
@@ -583,6 +420,7 @@ function presentPast(
   id: string,
   isStill: boolean,
   look: GraphLook | undefined,
+  names: Names,
   onClosed: () => void,
 ) {
   const lit = highlight(picture);
@@ -597,9 +435,15 @@ function presentPast(
     const at = Math.min(day, today());
     if (look)
       drawLook(context, colors, look, nodes, 1, past.isMoving(), lit, picture, camera, size, at);
-    else {
+    else if (picture.view.mode === "folders") {
+      const then = { ...picture, nodes };
+      const quiet = placeQuietNames(context, then, lit, camera, size, names.anchor);
+      names.shown.current = quiet;
+      const isMoving = state?.isPlaying === true || past.isMoving();
+      drawQuiet(context, colors, nodes, picture, lit, quiet, camera, size, at, isMoving);
+    } else {
       const labels = placeLabels(context, { ...picture, nodes }, lit, camera, size);
-      draw(context, colors, nodes, picture, lit, labels, camera, size, at);
+      drawLinked(context, colors, nodes, picture, lit, labels, camera, size, at);
     }
     if (strikes.size > 0) {
       const ratio = window.devicePixelRatio || 1;
@@ -642,17 +486,27 @@ export function GraphCanvas(
   );
   const dragged = useRef(false);
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const [hovered, setHovered] = useState<string | null>(null);
+  /** `anchor` : le nœud dont les voisins sont nommés ; passer sur leurs noms ne le change pas. */
+  const [hover, setHover] = useState<{ readonly node: string; readonly anchor: string } | null>(
+    null,
+  );
   const view = useGraphView(pane);
   // Le canvas ne suit pas les couleurs du thème : il se redessine quand il change.
   const theme = useTheme();
   const saved = useGraphCamera(pane);
-  const camera = saved ?? (look ? fitReach(look.reach, size) : fitCamera(nodes, size));
+  const isQuiet = !look && view.mode === "folders";
+  const whole = look
+    ? fitReach(look.reach, size)
+    : isQuiet
+      ? fitRound(nodes, size, quietLength)
+      : fitCamera(nodes, size);
+  const camera = saved ?? whole;
   /** Le cadrage à l'écran : pendant un mouvement, pas encore `camera`. */
   const drawn = useRef(camera);
   const shown = useRef<Shown | null>(null);
   /** À une date passée : les nœuds à cette date, jusqu'à ce que tous soient revenus. */
   const past = useRef<PastShown | null>(null);
+  const quiet = useRef<QuietNames | null>(null);
   const isTimed = useGraphTimes((times) => times[pane.id] !== undefined);
   const { families, hiddenDivisions, hiddenExtensions, onlyExtensions, places } = view;
   const births = isTimed
@@ -665,7 +519,10 @@ export function GraphCanvas(
       })
     : null;
   const setCamera = (next: GraphCamera) => setGraphCamera(pane, next);
-  const focusIndex = hovered === null ? -1 : nodes.findIndex((node) => keyOf(node) === hovered);
+  const indexOf = (key: string | undefined) =>
+    key === undefined ? -1 : nodes.findIndex((node) => keyOf(node) === key);
+  const focusIndex = indexOf(hover?.node);
+  const anchor = hover?.anchor === hover?.node ? focusIndex : indexOf(hover?.anchor);
   const focus = nodes[focusIndex] ?? null;
   const sides = focus ? edges.flatMap((edge) => linkSide(edge, focusIndex) ?? []) : [];
 
@@ -682,11 +539,12 @@ export function GraphCanvas(
     const picture = { nodes, edges, view, hovered: focusIndex, target };
     if (births !== null && past.current?.source !== nodes)
       past.current = { source: nodes, past: createPast(nodes, births), strikes: new Map() };
-    const state = { folder, isFixed: saved !== null, shown, drawn, zooming };
-    const presentNow = () => present(context, colors, picture, camera, size, state, look);
+    const state = { folder, isFixed: saved !== null, shown, drawn, gestures: [zooming, drag] };
+    const names = { anchor, shown: quiet };
+    const presentNow = () => present(context, colors, picture, camera, size, state, look, names);
     if (past.current?.source !== nodes) return presentNow();
     drawn.current = camera;
-    shown.current = { nodes, scene: sceneOf(nodes, folder) };
+    shown.current = { nodes, folder, scene: sceneOf(nodes, folder) };
     const isStill = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     let stop = () => {};
     stop = presentPast(
@@ -699,6 +557,7 @@ export function GraphCanvas(
       id,
       isStill,
       look,
+      names,
       () => {
         past.current = null;
         stop();
@@ -711,6 +570,7 @@ export function GraphCanvas(
     edges,
     view,
     focusIndex,
+    anchor,
     selected,
     camera,
     size,
@@ -725,7 +585,9 @@ export function GraphCanvas(
     shown,
     drawn,
     zooming,
+    drag,
     past,
+    quiet,
   ]);
 
   const onResize = useRef<(next: typeof size) => void>(setSize);
@@ -769,7 +631,7 @@ export function GraphCanvas(
   };
   const zoom = (factor: number, at: { x: number; y: number }) => {
     const goal = zooming.current;
-    const scale = clampScale((goal?.scale ?? camera.scale) * factor);
+    const scale = clampScale((goal?.scale ?? camera.scale) * factor, whole.scale);
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
       setCamera(zoomCamera(camera, scale, at));
       return;
@@ -777,7 +639,15 @@ export function GraphCanvas(
     zooming.current = { scale, at, time: goal?.time ?? performance.now() };
     if (!goal) requestAnimationFrame(glide);
   };
+  /** Le nom sous le curseur : de près, il est plus facile à viser que son point. */
+  const nameAt = (event: { clientX: number; clientY: number }) => {
+    const { x, y } = offset(event);
+    const { scale } = camera;
+    return quiet.current && quietNameAt(quiet.current, x + camera.x * scale, y + camera.y * scale);
+  };
   const nodeAt = (event: { clientX: number; clientY: number }) => {
+    const name = nameAt(event);
+    if (name) return nodes[name.index] ?? null;
     const { x, y } = offset(event);
     let found: GraphNode | null = null;
     let closest = HIT_SLOP;
@@ -786,7 +656,7 @@ export function GraphCanvas(
       if (past.current?.past.nodes[index]?.alpha === 0) continue;
       const distance =
         Math.hypot((node.x - camera.x) * camera.scale - x, (node.y - camera.y) * camera.scale - y) -
-        (look ? look.sizeOf(node) * camera.scale : nodeSize(node, camera.scale));
+        sizeOf(node);
       if (distance < closest) {
         closest = distance;
         found = node;
@@ -794,6 +664,11 @@ export function GraphCanvas(
     }
     return found;
   };
+
+  const sizeOf = (node: GraphNode) =>
+    look
+      ? look.sizeOf(node) * camera.scale
+      : (isQuiet ? quietSize : linkedSize)(node, camera.scale);
 
   const onWheel = useRef<(event: WheelEvent) => void>(() => undefined);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- la molette part du dernier cadrage
@@ -819,7 +694,8 @@ export function GraphCanvas(
     const current = drag.current;
     if (!current) {
       const node = nodeAt(event);
-      setHovered(node && keyOf(node));
+      const isNeighbor = hover !== null && nameAt(event)?.isAround === true;
+      setHover(node && { node: keyOf(node), anchor: isNeighbor ? hover.anchor : keyOf(node) });
       return;
     }
     const x = event.clientX - current.x;
@@ -829,7 +705,7 @@ export function GraphCanvas(
     const { scale } = current.camera;
     setCamera({ x: current.camera.x - x / scale, y: current.camera.y - y / scale, scale });
   };
-  const { onClick, onContextMenu } = useNodeClicks(props, nodeAt, () => setHovered(null));
+  const { onClick, onContextMenu } = useNodeClicks(props, nodeAt, () => setHover(null));
 
   return (
     <div ref={measure} className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
@@ -850,11 +726,13 @@ export function GraphCanvas(
         onPointerUp={() => {
           dragged.current = drag.current?.moved === true;
           drag.current = null;
+          // En mouvement, les noms sont des images : une dernière, au net.
+          if (dragged.current) setCamera({ ...drawn.current });
         }}
         onPointerCancel={() => {
           drag.current = null;
         }}
-        onPointerLeave={() => setHovered(null)}
+        onPointerLeave={() => setHover(null)}
         onClick={(event) => {
           if (!dragged.current) onClick(event);
         }}

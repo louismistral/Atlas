@@ -1,6 +1,6 @@
 // [Atlas] A35 : Link circle. Les notes en anneau, rangées par dossier ; leurs liens au centre ; une barre d'autant
 // plus longue que la note a de liens.
-import { isElsewhere } from "../graph";
+import { type GraphNode, isElsewhere } from "../graph";
 import { linkGraph, linkSide } from "../links";
 import { at, inkOf, line, type LookFrame, type PlaceLook, screenOf, short, sum, TAU } from "./look";
 import { drawRadialNames, type RadialName } from "./radialNames";
@@ -12,33 +12,42 @@ const BAR = 46;
 /** En dessous, un groupe de notes sans lien se passe de légende. */
 const LONE = 8;
 
+/** Les notes par dossier du premier niveau ; `root` : le nom du dossier central, pour les siennes. */
+export function groupNotes(nodes: ReadonlyArray<GraphNode>, root: string) {
+  const groups = new Map<string, GraphNode[]>();
+  for (const node of nodes) {
+    const { kind, path } = node;
+    const name =
+      kind === "notion"
+        ? "Notion"
+        : isElsewhere(path)
+          ? "Other folders"
+          : path.includes("/")
+            ? path.slice(0, path.indexOf("/"))
+            : root;
+    const known = groups.get(name);
+    if (known) known.push(node);
+    else groups.set(name, [node]);
+  }
+  return groups;
+}
+
 export const placeLinkCircle: PlaceLook = (data, view) => {
   const { nodes: loose, edges, main } = linkGraph(data, view);
-  const groupOf = ({ kind, path }: (typeof loose)[number]) =>
-    kind === "notion"
-      ? "Notion"
-      : isElsewhere(path)
-        ? "Other folders"
-        : path.includes("/")
-          ? path.slice(0, path.indexOf("/"))
-          : data.tree[0];
-  const members = new Map<string, number[]>();
-  loose.forEach((node, index) => {
-    const name = groupOf(node);
-    const known = members.get(name);
-    if (known) known.push(index);
-    else members.set(name, [index]);
-  });
+  const numbers = new Map(loose.map((node, index) => [node, index]));
+  const members = [...groupNotes(loose, data.tree[0])].map(
+    ([name, nodes]) => [name, nodes.map((node) => numbers.get(node)!)] as const,
+  );
   const degreeOf = (index: number) => loose[index]!.degree ?? 0;
   const widthOf = (index: number) => (degreeOf(index) > 0 ? NAMED : UNNAMED);
-  const around = sum(loose.map((_, index) => widthOf(index))) + members.size * GAP;
+  const around = sum(loose.map((_, index) => widthOf(index))) + members.length * GAP;
   const ring = Math.max(190, around / TAU);
   const turn = TAU / Math.max(1, around);
   const angles: number[] = [];
   const groups: Array<{ name: string; from: number; to: number; lone: number; loneAt: number }> =
     [];
   let angle = -Math.PI / 2;
-  for (const [name, indexes] of [...members].toSorted(([a], [b]) => a.localeCompare(b))) {
+  for (const [name, indexes] of members.toSorted(([a], [b]) => a.localeCompare(b))) {
     const from = angle;
     const lone: number[] = [];
     for (const index of indexes.toSorted((a, b) => degreeOf(b) - degreeOf(a))) {

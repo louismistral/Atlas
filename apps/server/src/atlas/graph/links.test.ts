@@ -3,8 +3,10 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 import { expect, it } from "vite-plus/test";
 import { findCitations, findLinked, readLinks, watchMarkdown } from "./links.ts";
+import { nameNotionPages } from "./notion.ts";
 import { scanFolder } from "./scan.ts";
 
 async function folderWith(files: Readonly<Record<string, string>>) {
@@ -17,12 +19,12 @@ async function folderWith(files: Readonly<Record<string, string>>) {
   return { root, [Symbol.asyncDispose]: () => NodeFSP.rm(root, { recursive: true, force: true }) };
 }
 const linksOf = async (root: string) => {
-  const { links, ...rest } = await readLinks(root, (await scanFolder(root)).tree);
+  const { links, tokens: _tokens, ...rest } = await readLinks(root, (await scanFolder(root)).tree);
   return { ...rest, links: links.map(([from, to]) => `${from} > ${to}`).toSorted() };
 };
 
 it("lit ce qui est écrit comme un lien, et Notion, mais rien entre accents graves", async () => {
-  const id = "3e048f000dbe80419dc7f65e24590ee1";
+  const id = "0123456789abcdef0123456789abcdef";
   await using folder = await folderWith({
     "CLAUDE.md": [
       "@AGENTS.md [[02 - Knowledge/sujet.md|le sujet]] ![[01 - Action/TASKS#En cours]]",
@@ -55,7 +57,11 @@ it("lit ce qui est écrit comme un lien, et Notion, mais rien entre accents grav
       `notion:${id}`,
     ].map((to) => `CLAUDE.md > ${to}`),
     notion: {
-      [`notion:${id}`]: { url: `https://app.notion.com/p/AI-${id}`, title: "AI SYSTEM" },
+      [`notion:${id}`]: {
+        url: `https://app.notion.com/p/AI-${id}`,
+        title: "AI SYSTEM",
+        isDatabase: false,
+      },
     },
     broken: 1,
   });
@@ -157,4 +163,41 @@ it("prévient quand un markdown est écrit, même profond", async () => {
   } finally {
     stop();
   }
+});
+
+it("compte les tokens de chaque markdown : un accent ou un signe pèse plus qu'une lettre", async () => {
+  await using folder = await folderWith({
+    "lettres.md": "a".repeat(1000),
+    "a/signes.md": "|".repeat(1000),
+    "a/accents.md": "é".repeat(1000),
+    "a/script.py": "a".repeat(1000),
+  });
+  const { tokens } = await readLinks(folder.root, (await scanFolder(folder.root)).tree);
+  expect(tokens).toEqual({ "lettres.md": 285, "a/signes.md": 1170, "a/accents.md": 2530 });
+});
+
+it("nomme les pages d'après la base locale de l'app Notion, et s'en passe quand elle n'est pas là", async () => {
+  await using folder = await folderWith({});
+  const file = NodePath.join(folder.root, "notion.db");
+  const uuid = (digit: string) => [8, 4, 4, 4, 12].map((size) => digit.repeat(size)).join("-");
+  const id = (digit: string) => digit.repeat(32);
+  const database = new NodeSqlite.DatabaseSync(file);
+  database.exec("create table block (id text, type text, properties text, collection_id text)");
+  database.exec("create table collection (id text, name text)");
+  const block = database.prepare("insert into block values (?, ?, ?, ?)");
+  block.run(uuid("1"), "page", '{"title":[["Une "],["page",[["b"]]]]}', null);
+  block.run(uuid("2"), "collection_view_page", null, uuid("3"));
+  block.run(uuid("4"), "page", null, null);
+  database.prepare("insert into collection values (?, ?)").run(uuid("3"), '[["Une base"]]');
+  database.close();
+  const absent = await nameNotionPages([id("a")], NodePath.join(folder.root, "absent.db"));
+  expect(absent.get(id("a"))).toBeNull();
+  const names = await nameNotionPages([..."12345"].map(id), file);
+  expect([..."12345"].map((digit) => names.get(id(digit)))).toEqual([
+    { title: "Une page", isDatabase: false },
+    { title: "Une base", isDatabase: true },
+    { title: "Une base", isDatabase: true },
+    { title: "", isDatabase: false },
+    null,
+  ]);
 });

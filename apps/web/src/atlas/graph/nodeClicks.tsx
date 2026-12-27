@@ -8,6 +8,7 @@ import { readLocalApi } from "../../localApi";
 import type { GraphFilters, GraphNode } from "./graph";
 import { expandGraphFolder, type GraphPane } from "./graphStore";
 import type { linkSide } from "./links";
+import { formatTokens } from "./tokens";
 
 // Laisse au double-clic le temps d'arriver avant que l'aperçu ne décale le graphe sous le curseur.
 const DOUBLE_CLICK_MS = 250;
@@ -87,12 +88,14 @@ export function NodeHint(props: {
   const { node, sides, direction } = props;
   const count = (side: "link" | "backlink") => sides.filter((entry) => entry[side]).length;
   return (
-    <div className="pointer-events-none absolute bottom-15 left-2 max-w-[calc(100%-1rem)] truncate @5xl:bottom-2 @5xl:max-w-[calc(50%-12rem)] rounded-md border border-border/60 bg-popover px-2 py-1 text-xs text-popover-foreground">
-      {(node.kind === "notion" ? "" : node.path) || node.name}
-      <span className="text-muted-foreground">
+    <div className="pointer-events-none absolute bottom-15 left-2 flex max-w-[calc(100%-1rem)] @5xl:bottom-2 @5xl:max-w-[calc(50%-12rem)] rounded-md border border-border/60 bg-popover px-2 py-1 text-xs text-popover-foreground">
+      <span className="truncate">{(node.kind === "notion" ? "" : node.path) || node.name}</span>
+      <span className="shrink-0 whitespace-pre text-muted-foreground">
         {node.kind === "folder" || node.kind === "more"
           ? ` · ${node.count.toLocaleString("en-US")} files`
           : null}
+        {node.kind === "notion" ? ` · Notion ${node.isDatabase ? "database" : "page"}` : null}
+        {node.tokens ? ` · ${formatTokens(node.tokens)} tokens` : null}
         {sides.length > 0
           ? [
               direction === "backlinks" ? "" : ` · ${count("link")} links`,

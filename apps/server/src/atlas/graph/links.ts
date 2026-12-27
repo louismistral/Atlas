@@ -10,8 +10,10 @@ import {
   type GraphFolder,
   type GraphLinks,
   graphIsMarkdown,
+  graphTokens,
 } from "@t3tools/contracts";
 
+import { nameNotionPages } from "./notion.ts";
 import { scanFolder, TECHNICAL_FOLDERS } from "./scan.ts";
 
 const FILES_AT_ONCE = 64;
@@ -31,6 +33,9 @@ interface NotionPage {
 interface Citations {
   readonly files: ReadonlyArray<Citation>;
   readonly notion: ReadonlyArray<NotionPage>;
+}
+interface ReadNote extends Citations {
+  readonly tokens: number;
 }
 
 const FENCE = /^\s*(?:```|~~~)/;
@@ -90,17 +95,18 @@ export function findCitations(text: string): Citations {
 }
 
 // Un markdown n'est relu que s'il a changé.
-const cache = new Map<string, { readonly stamp: string; readonly citations: Citations }>();
-async function citationsOf(path: string): Promise<Citations | null> {
+const cache = new Map<string, { readonly stamp: string; readonly citations: ReadNote }>();
+async function citationsOf(path: string): Promise<ReadNote | null> {
   try {
     const { mtimeMs, size } = await NodeFSP.stat(path);
-    if (size > MAX_BYTES) return null;
+    if (size > MAX_BYTES) return { files: [], notion: [], tokens: Math.round(size * 0.435) };
     const stamp = `${mtimeMs}:${size}`;
     const known = cache.get(path);
     if (known?.stamp === stamp) return known.citations;
-    const found = findCitations(await NodeFSP.readFile(path, "utf8"));
+    const text = await NodeFSP.readFile(path, "utf8");
+    const found = { ...findCitations(text), tokens: graphTokens(text) };
     // Recopié : un bout de texte découpé garde en mémoire tout le fichier d'où il vient.
-    const citations = JSON.parse(JSON.stringify(found)) as Citations;
+    const citations = JSON.parse(JSON.stringify(found)) as ReadNote;
     cache.set(path, { stamp, citations });
     return citations;
   } catch {
@@ -269,6 +275,7 @@ export async function readLinks(folder: string, tree: GraphFolder): Promise<Grap
 
   const links: Array<readonly [string, string]> = [];
   const notion = new Map<string, NotionPage>();
+  const tokens: Record<string, number> = {};
   let broken = 0;
   const outside = new Set<string>();
   const read = async (path: string) => {
@@ -281,6 +288,7 @@ export async function readLinks(folder: string, tree: GraphFolder): Promise<Grap
   const add = (file: Awaited<ReturnType<typeof read>>) => {
     if (!file) return;
     const { path, citations, found } = file;
+    tokens[path] = citations.tokens;
     const seen = new Set<string>([path]);
     const link = (to: string) => {
       if (seen.has(to)) return;
@@ -306,12 +314,18 @@ export async function readLinks(folder: string, tree: GraphFolder): Promise<Grap
     (await Promise.all(markdown.slice(start, start + FILES_AT_ONCE).map(read))).forEach(add);
   // La lecture d'un fichier en ajoute d'autres à la fin : la boucle les prend aussi.
   for (const path of outside) add(await read(path));
+  const names = await nameNotionPages([...notion.keys()]);
   return {
     links,
     notion: Object.fromEntries(
-      [...notion].map(([id, { url, title }]) => [`notion:${id}`, { url, title }]),
+      [...notion].map(([id, { url, title }]) => {
+        const known = names.get(id);
+        const isDatabase = known?.isDatabase ?? /[?&]v=/.test(url);
+        return [`notion:${id}`, { url, title: known?.title || title, isDatabase }];
+      }),
     ),
     broken,
+    tokens,
   };
 }
 

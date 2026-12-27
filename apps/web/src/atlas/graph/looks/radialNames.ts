@@ -12,6 +12,8 @@ export interface RadialName {
   readonly angle: number;
   /** Il commence au rayon et s'éloigne du centre ; sinon il y finit. */
   readonly outward?: boolean;
+  /** Le fond derrière les lettres, quand il passe sur des traits. */
+  readonly halo?: string;
 }
 const LINE = 16;
 /** De la place autour d'un nom : une lettre peut dépasser de sa largeur. */
@@ -27,6 +29,21 @@ interface Sheet {
 }
 let sheet: Sheet | null = null;
 const keyOf = ({ text, font, color }: RadialName) => `${font}|${color}|${text}`;
+/** Le halo d'abord : il ne mord pas sur les lettres. */
+function write(
+  context: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D,
+  { text, font, color, halo }: RadialName,
+) {
+  context.font = font;
+  if (halo !== undefined) {
+    context.strokeStyle = halo;
+    context.lineWidth = 3.5;
+    context.lineJoin = "round";
+    context.strokeText(text, 0, 0);
+  }
+  context.fillStyle = color;
+  context.fillText(text, 0, 0);
+}
 
 /** Les noms d'une image. Tournés pour rester lisibles à l'endroit ; ceux hors de l'écran ne se dessinent pas. */
 export function drawRadialNames(
@@ -73,10 +90,8 @@ export function drawRadialNames(
         LINE,
       );
     } else {
-      context.font = name.font;
-      context.fillStyle = name.color;
       context.textAlign = isLeft ? "left" : "right";
-      context.fillText(name.text, 0, 0);
+      write(context, name);
     }
     context.setTransform(base);
   }
@@ -101,10 +116,8 @@ function layFlat(
     // Plus de place : les suivants sont écrits normalement.
     if (sheet.y + tall > SHEET || wide > SHEET) return;
     context.setTransform(size, 0, 0, size, sheet.x + PAD * size, sheet.y + tall / 2);
-    context.font = name.font;
-    context.fillStyle = name.color;
     context.textBaseline = "middle";
-    context.fillText(name.text, 0, 0);
+    write(context, name);
     spots.set(key, [sheet.x, sheet.y, wide]);
     sheet.x += wide;
   }

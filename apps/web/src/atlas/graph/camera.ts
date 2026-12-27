@@ -20,6 +20,8 @@ interface Point {
 }
 const SMALLEST = 0.03;
 const LARGEST = 6;
+/** Un petit graphe ne grossit pas jusqu'à remplir l'écran. */
+const LARGEST_WHOLE = 1.8;
 const EDGE = 90;
 /** La barre flottante, en bas : le graphe entier se cadre au-dessus. */
 const ISLAND = 52;
@@ -32,8 +34,30 @@ export function fitCamera(nodes: ReadonlyArray<GraphNode>, size: Size): GraphCam
 /** `reach` : du centre au bord. `names` : la place des noms de part et d'autre, quand il ne la compte pas. */
 export function fitReach(reach: number, { width, height }: Size, names = 20): GraphCamera {
   const free = Math.min(width / 2 - names, (height - ISLAND) / 2 - 20);
-  const scale = Math.min(1.5, Math.max(SMALLEST, free / reach));
-  return { x: 0, y: ISLAND / 2 / scale, scale };
+  return wholeAt(Math.min(LARGEST_WHOLE, Math.max(1, free) / reach));
+}
+/** Le centre au milieu de la place libre, au-dessus de la barre. */
+const wholeAt = (scale: number) => ({ x: 0, y: ISLAND / 2 / scale, scale });
+/**
+ * Cadre tout un arbre radial : chaque nœud, avec la place de son nom, tient dans sa direction. `nameOf` : la longueur
+ * de ce nom en pixels, si l'arbre était à ce zoom.
+ */
+export function fitRound(
+  nodes: ReadonlyArray<GraphNode>,
+  { width, height }: Size,
+  nameOf: (node: GraphNode, scale: number) => number,
+): GraphCamera {
+  const [beside, above] = [width / 2 - 14, (height - ISLAND) / 2 - 10];
+  const freeOf = ({ angle }: GraphNode) =>
+    Math.max(1, Math.min(beside / Math.abs(Math.cos(angle)), above / Math.abs(Math.sin(angle))));
+  const largest = (lengthOf: (node: GraphNode) => number) =>
+    nodes.reduce((scale, node) => {
+      if (node.level === 0) return scale;
+      const free = freeOf(node);
+      return Math.min(scale, Math.max(free - lengthOf(node), free * 0.4) / node.radius);
+    }, LARGEST_WHOLE);
+  const bare = largest(() => 12);
+  return wholeAt(largest((node) => nameOf(node, bare)));
 }
 
 /** Un cadrage en route, de 0 à 1. */
@@ -43,7 +67,9 @@ export const betweenCameras = (from: GraphCamera, to: GraphCamera, part: number)
   scale: from.scale * (to.scale / from.scale) ** part,
 });
 
-export const clampScale = (scale: number) => Math.max(SMALLEST, Math.min(LARGEST, scale));
+/** `whole` : le zoom qui montre tout le graphe ; on peut toujours s'éloigner jusque-là, et un peu plus. */
+export const clampScale = (scale: number, whole = 1) =>
+  Math.max(Math.min(SMALLEST, whole * 0.7), Math.min(LARGEST, scale));
 /** Change le zoom ; ce qui est sous `at`, à l'écran depuis le milieu du panneau, y reste. */
 export const zoomCamera = (camera: GraphCamera, scale: number, at: Point): GraphCamera => ({
   x: camera.x + at.x / camera.scale - at.x / scale,

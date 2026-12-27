@@ -104,6 +104,8 @@ export interface GraphFile {
   readonly place: GraphPlace | null;
   /** Sa naissance, en jours locaux ; 0, inconnue. */
   readonly born: number;
+  /** Ce qu'un markdown coûte au modèle ; 0 : pas compté. */
+  readonly tokens: number;
 }
 export type SortedFolder = readonly [
   name: string,
@@ -141,6 +143,7 @@ export function sortFolder(
   folder: GraphFolder,
   path: string,
   repos: ReadonlyArray<string> = [],
+  tokens: Readonly<Record<string, number>> = {},
 ): SortedFolder {
   const above = path.toLowerCase().split(/[\\/]/);
   const isRepo = new Set(repos);
@@ -174,6 +177,7 @@ export function sortFolder(
           division,
           place,
           born: minutes === 0 ? 0 : localDay(minutes * 60_000),
+          tokens: tokens[prefix + file] ?? 0,
         };
       }),
     ];

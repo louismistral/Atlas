@@ -38,6 +38,14 @@ export const GRAPH_LOOKS = [
     hint: "Every note on one ring, grouped by folder, with its links across the middle. A longer bar means more links.",
   },
   {
+    id: "tokens",
+    label: "Tokens",
+    mode: "links",
+    isSpace: false,
+    isDated: false,
+    hint: "What your notes cost an agent to read. A longer bar means more tokens; folders and files go from the heaviest to the lightest.",
+  },
+  {
     id: "wheel",
     label: "Wheel",
     mode: "folders",

@@ -55,6 +55,9 @@ export const short = (text: string, longest: number) =>
 export const folderLabel = (name: string, longest: number) =>
   short(name.replace(/^\d{4}\.(\d\d\.\d\d) - /, "$1 "), longest);
 
+/** `01 - Action` : à l'étroit, le numéro part avant les lettres. */
+export const withoutNumber = (name: string) => name.replace(/^\d\d - /, "");
+
 /** Un dossier et ses fichiers montrés, les instructions puis les notes d'abord. */
 export interface Branch {
   readonly name: string;
@@ -135,6 +138,7 @@ export const fileNode = (
   parent,
   family: file.family,
   born: file.born,
+  tokens: file.tokens,
   open: false,
   count: 1,
   ...placed(x, y),

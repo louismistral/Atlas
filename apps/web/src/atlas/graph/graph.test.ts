@@ -2,9 +2,9 @@
 // [Atlas] A35 : calcul du graphe des fichiers et branchement du panneau.
 import * as NodeFS from "node:fs";
 import type { GraphFolder, GraphScan } from "@t3tools/contracts";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { wordsHast } from "../../markdown/wordsHast";
-import { fitCamera, keepInPlace, zoomCamera } from "./camera";
+import { fitCamera, fitRound, keepInPlace, zoomCamera } from "./camera";
 import { sortFolder } from "./families";
 import {
   buildGraph,
@@ -43,10 +43,14 @@ import { placeNerves, readModel } from "./looks/nerves";
 import { placeOrbits } from "./looks/orbits";
 import { placeShells } from "./looks/shells";
 import { type SpaceLook, STROKE } from "./looks/space";
+import { placeTokenCircle } from "./looks/tokenCircle";
 import { placeWeb } from "./looks/web";
 import { placeWheel } from "./looks/wheel";
+import { highlight } from "./picture";
+import { placeQuietNames, quietLength, quietNameAt } from "./quiet";
 import { createSimulation } from "./simulation";
 import { birthsOf, createPast, firstCited, readDays } from "./time";
+import { formatTokens } from "./tokens";
 import { type Trail, visit } from "./trail";
 
 const names = (count: number, extension: string) =>
@@ -70,7 +74,7 @@ const EMPTY_SCAN: GraphScan = {
   repos: [],
   unreadable: 0,
   truncated: false,
-  links: { links: [], notion: {}, broken: 0 },
+  links: { links: [], notion: {}, broken: 0, tokens: {} },
 };
 const shown = (over?: Partial<GraphFilters>, opened?: Parameters<typeof buildGraph>[2]) =>
   buildGraph(TREE, view(over), opened).map(
@@ -409,8 +413,9 @@ const LINKED = readScan(
         ["b/TASKS.md", "a/TASKS.md"],
         ["b/TASKS.md", "a/CLAUDE.md"],
       ],
-      notion: { "notion:1": { url: "https://app.notion.com/1", title: "Page" } },
+      notion: { "notion:1": { url: "https://app.notion.com/1", title: "Page", isDatabase: false } },
       broken: 0,
+      tokens: {},
     },
   },
   "C:/Projet",
@@ -482,6 +487,7 @@ it("montre une mémoire et ses notes quand le fichier qui la cite est caché", (
         ],
         notion: {},
         broken: 0,
+        tokens: {},
       },
     },
     "C:/Projet",
@@ -652,6 +658,88 @@ it("les réglages, les bulles et le cadrage sont au graphe, pas au dossier", () 
   expect(expandedInside("C:\\y", state("a").expanded)).toEqual([]);
 });
 
+/** Un gros dossier entre deux petits ; chaque lettre fait 6 pixels. */
+const CROWDED = buildGraph(
+  sortFolder(
+    [
+      "Projet",
+      [
+        ["a", [], names(3, ".md")],
+        ["b", [], names(300, ".md")],
+      ],
+      ["CLAUDE.md"],
+    ],
+    "C:/Projet",
+  ),
+  view({ depth: 9, bundle: 9999 }),
+);
+const LETTERS = {
+  canvas: {},
+  measureText: (text: string) => ({ width: text.length * 6 }),
+} as CanvasRenderingContext2D;
+
+it("le graphe entier tient toujours dans le panneau, noms compris", () => {
+  for (const size of [
+    { width: 1000, height: 800 },
+    { width: 400, height: 900 },
+  ]) {
+    const { x, y, scale } = fitRound(CROWDED, size, quietLength);
+    for (const node of CROWDED) {
+      const far = node.level === 0 ? 0 : node.radius * scale + 12;
+      const [left, top] = [Math.cos(node.angle) * far, Math.sin(node.angle) * far];
+      expect(Math.abs(left - x * scale)).toBeLessThanOrEqual(size.width / 2);
+      expect(Math.abs(top - y * scale)).toBeLessThanOrEqual(size.height / 2);
+    }
+  }
+});
+
+it("survoler un fichier nomme ses voisins sans qu'ils se touchent, et chaque nom se vise", () => {
+  vi.stubGlobal("getComputedStyle", () => ({ fontFamily: "sans" }));
+  const size = { width: 1000, height: 800 };
+  const camera = fitRound(CROWDED, size, quietLength);
+  const hovered = CROWDED.findIndex(({ path }) => path === "b/150.md");
+  const picture = { nodes: CROWDED, edges: [], view: view(), hovered, target: -1 };
+  const placed = placeQuietNames(LETTERS, picture, highlight(picture), camera, size, hovered);
+  vi.unstubAllGlobals();
+  const near = placed.names.filter(({ isAround }) => isAround);
+  expect(near.length).toBeGreaterThan(10);
+  expect(near.every(({ index }) => CROWDED[index]!.parent?.path === "b")).toBe(true);
+  const angles = near.map(({ angle }) => angle).toSorted((a, b) => a - b);
+  const inside = Math.min(...near.map(({ from }) => from));
+  for (let at = 1; at < angles.length; at += 1)
+    expect((angles[at]! - angles[at - 1]!) * inside).toBeGreaterThan(9);
+  for (const { index, angle, from, to } of near) {
+    const middle = (from + to) / 2;
+    const found = quietNameAt(placed, Math.cos(angle) * middle, Math.sin(angle) * middle);
+    expect(found?.index).toBe(index);
+  }
+});
+
+it("Tokens : les dossiers du plus lourd au plus léger, leurs fichiers aussi, et rien que des markdown", () => {
+  const tokens = { "CLAUDE.md": 1200, "docs/b.md": 90, "docs/deep/deeper/last/règle.md": 40_000 };
+  const data = readScan(
+    { ...EMPTY_SCAN, tree: SCANNED, links: { links: [], notion: {}, broken: 0, tokens } },
+    "C:/Projet",
+  );
+  const all = view({ families: ["notes", "code", "assets"] });
+  const shown = placeTokenCircle(data, all).nodes;
+  expect(shown.map(({ path }) => path)).toEqual([
+    "docs/deep/deeper/last/règle.md",
+    "docs/b.md",
+    "CLAUDE.md",
+  ]);
+  expect(shown.map((node) => node.tokens)).toEqual([40_000, 90, 1200]);
+  expect([0, 999, 1000, 3249, 9960, 48_400, 999_600].map(formatTokens)).toEqual([
+    "0",
+    "999",
+    "1k",
+    "3.2k",
+    "10k",
+    "48k",
+    "1M",
+  ]);
+});
+
 it("chaque style place tous les fichiers montrés, un parent avant ses enfants", () => {
   const all = view({ families: ["notes", "code", "design", "assets", "other"] });
   const data = readScan({ ...EMPTY_SCAN, tree: SCANNED }, "C:/Projet");
@@ -690,7 +778,12 @@ const DATED = readScan(
       ["CLAUDE.md", "poster.psd"],
       [20_003, 20_004].map((day) => day * 1440),
     ],
-    links: { links: [["CLAUDE.md", "docs/b.md"]], notion: {}, broken: 0 },
+    links: {
+      links: [["CLAUDE.md", "docs/b.md"]],
+      notion: {},
+      broken: 0,
+      tokens: { "CLAUDE.md": 1200 },
+    },
   },
   "C:/Projet",
 );
@@ -756,6 +849,7 @@ it("le graphe est branché", () => {
   expect(read("../../components/ChatMarkdown.tsx")).toContain("MarkdownFileLinkWithGraph as ");
   expect(read("../../components/ChatMarkdown.tsx")).toContain("<NoteLink ");
   expect(read("../../components/ThreadRouteView.tsx")).toContain("routeGraph={");
+  expect(read("../../components/files/FilePreviewPanel.tsx")).toContain("<FileTokens");
   expect(read("../../routes/_chat.tsx")).toContain("useShownGraph(modalOpen)");
   expect(read("../../../../server/src/server.ts")).toContain("AtlasGraphRoute.layer");
 });
