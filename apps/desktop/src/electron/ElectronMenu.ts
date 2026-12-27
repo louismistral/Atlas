@@ -182,6 +182,9 @@ export const make = Effect.gen(function* () {
         appendSeparator();
         hasInsertedDestructiveSeparator = true;
       }
+      if (!item.destructive) {
+        sectionStartedByExplicitSeparator = false;
+      }
 
       const itemOption: Electron.MenuItemConstructorOptions = {
         // [Atlas] A26 : lettre soulignée et affichée à droite ; l'appuyer choisit l'entrée (withMnemonic double aussi les &)

@@ -31,8 +31,6 @@ it("cumule un tour : le dernier usage de chaque message compte une fois", () => 
 
 it("l'adaptateur Claude et le contrat gardent le raccordement A4", () => {
   const read = (p: string) => NodeFS.readFileSync(new URL(p, import.meta.url), "utf8");
-  expect(read("../orchestration-v2/Adapters/ClaudeAdapterV2.ts")).toContain(
-    "atlasClaudeTurnTokens(",
-  );
+  expect(read("../orchestration-v2/Adapters/ClaudeAdapter.ts")).toContain("atlasClaudeTurnTokens(");
   expect(read("../../../../packages/contracts/src/orchestrationV2.ts")).toContain("atlasTurn:");
 });

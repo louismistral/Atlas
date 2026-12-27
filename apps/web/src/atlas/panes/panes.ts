@@ -2,7 +2,7 @@
 // zone en deux (à droite ou en bas) ; fermer une zone rend sa place à sa voisine. Logique pure.
 
 import { extendReplacementRangeForTrailingSpace, replaceTextRange } from "../../composer-logic";
-import { leadingBoundary } from "../../lib/composerContextReferences";
+import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 
 export interface PaneThread {
   readonly environmentId: string;
