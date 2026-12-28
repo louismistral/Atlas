@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import type { GraphFolder, GraphScan } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 import { wordsHast } from "../../markdown/wordsHast";
-import { fitCamera, fitRound, keepInPlace, zoomCamera } from "./camera";
+import { fitCamera, fitRound, type GraphCamera, keepInPlace, zoomCamera } from "./camera";
 import { sortFolder } from "./families";
 import {
   buildGraph,
@@ -709,8 +709,15 @@ it("survoler un fichier nomme ses voisins sans qu'ils se touchent, et chaque nom
   const camera = fitRound(CROWDED, size, quietLength);
   const hovered = CROWDED.findIndex(({ path }) => path === "b/150.md");
   const picture = { nodes: CROWDED, edges: [], view: view(), hovered, target: -1 };
-  const placed = placeQuietNames(LETTERS, picture, highlight(picture), camera, size, hovered);
+  const place = (from: GraphCamera) =>
+    placeQuietNames(LETTERS, picture, highlight(picture), from, size, hovered);
+  const placed = place(camera);
+  // Leur cercle au ras de la fenêtre : les noms en sortent, sans passer du côté des dossiers.
+  const { x, y, angle: way } = CROWDED[hovered]!;
+  const cut = place({ x: x - Math.cos(way) * 190, y: y - Math.sin(way) * 190, scale: 2 });
   vi.unstubAllGlobals();
+  for (const { index, from, isAround } of cut.names)
+    if (isAround) expect(from).toBeGreaterThan(CROWDED[index]!.radius * 2);
   const near = placed.names.filter(({ isAround }) => isAround);
   expect(near.length).toBeGreaterThan(10);
   expect(near.every(({ index }) => CROWDED[index]!.parent?.path === "b")).toBe(true);
@@ -723,6 +730,45 @@ it("survoler un fichier nomme ses voisins sans qu'ils se touchent, et chaque nom
     const found = quietNameAt(placed, Math.cos(angle) * middle, Math.sin(angle) * middle);
     expect(found?.index).toBe(index);
   }
+});
+
+it("survoler un nœud ne ramène pas près de lui ceux de l'autre côté du cercle", () => {
+  vi.stubGlobal("getComputedStyle", () => ({ fontFamily: "sans" }));
+  const few = buildGraph(
+    sortFolder(
+      [
+        "Projet",
+        [
+          ["a", [], names(1, ".md")],
+          ["b", [], names(1, ".md")],
+          ["c", [], names(1, ".md")],
+          ["d", [], names(10, ".md")],
+          ["e", [], names(5, ".md")],
+          ["f", [], names(100, ".md")],
+          ["g", [], names(40, ".md")],
+        ],
+        ["1.md", "2.md"],
+      ],
+      "C:/Projet",
+    ),
+    view({ depth: 9, bundle: 9999 }),
+  );
+  const size = { width: 1000, height: 800 };
+  const hovered = few.findIndex(({ path }) => path === "1.md");
+  const picture = { nodes: few, edges: [], view: view(), hovered, target: -1 };
+  const camera = { x: 0, y: 0, scale: 2 };
+  const { names: shown } = placeQuietNames(
+    LETTERS,
+    picture,
+    highlight(picture),
+    camera,
+    size,
+    hovered,
+  );
+  vi.unstubAllGlobals();
+  const isPlaced = (path: string) =>
+    shown.every(({ index, turn }) => few[index]!.path !== path || Math.abs(turn) < 0.001);
+  expect(["d", "e", "f", "g"].filter((path) => !isPlaced(path))).toEqual([]);
 });
 
 it("Tokens : les dossiers du plus lourd au plus léger, leurs fichiers aussi, et rien que des markdown", () => {
