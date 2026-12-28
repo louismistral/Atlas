@@ -46,6 +46,8 @@ export interface GraphFilters extends FileFilters {
   readonly forces: GraphForces;
   /** Ce que dit la couleur d'un fichier. */
   readonly color: "type" | "age";
+  /** By thread sans couleurs : les quantités seules. */
+  readonly mono: boolean;
   /** Les filtres de By thread, à part : une session lit de tout, les autres graphes montrent d'abord les notes. */
   readonly thread: Pick<GraphFilters, keyof FileFilters | "before">;
 }
@@ -65,6 +67,7 @@ export const DEFAULT_GRAPH_FILTERS: GraphFilters = {
   notion: true,
   forces: { center: 1, repel: 20, link: 1, distance: 30 },
   color: "type",
+  mono: false,
   thread: {
     families: GRAPH_FAMILIES.map(({ id }) => id),
     hiddenDivisions: [],

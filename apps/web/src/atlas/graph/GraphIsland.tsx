@@ -2,6 +2,7 @@
 // et le cadrage. Un seul type de contrôle par besoin : segments pour un choix, coches pour plusieurs, interrupteur
 // pour oui ou non, curseur pour un nombre, icône pour une action.
 import {
+  ContrastIcon,
   FolderClockIcon,
   FolderGit2Icon,
   FolderTreeIcon,
@@ -91,6 +92,10 @@ const COLORS = [
   { value: "type", label: "Color by type", Icon: ShapesIcon },
   { value: "age", label: "Color by age", Icon: HistoryIcon },
 ] as const;
+const THREAD_COLORS = [
+  { value: "type", label: "Color by type", Icon: ShapesIcon },
+  { value: "mono", label: "Monochrome", Icon: ContrastIcon },
+] as const;
 const DIRECTIONS = [
   {
     value: "links",
@@ -130,7 +135,7 @@ const FORCES: ReadonlyArray<{
 const number = (value: number) => value.toLocaleString("en-US");
 
 const Gap = () => <span className="mx-0.5 h-4 w-px bg-border" />;
-const Choices = (props: { readonly of: typeof MODES | typeof COLORS }) =>
+const Choices = (props: { readonly of: typeof MODES | typeof COLORS | typeof THREAD_COLORS }) =>
   props.of.map(({ value, label, Icon }) => (
     <SharedTooltipTrigger
       key={value}
@@ -165,7 +170,7 @@ export function GraphIsland({
   readonly failed: boolean;
 }) {
   const view = useGraphView(pane);
-  // Une session n'a ni âge, ni date, ni cadrage : seulement ses fichiers à filtrer.
+  // Une session n'a ni âge, ni date, ni cadrage : seulement ses fichiers à filtrer, en couleur ou non.
   const isThread = view.mode === "thread" && !view.look;
   const isPlaying = useGraphTimes((times) => times[pane.id]?.isPlaying === true);
   const [opened, setOpened] = useState<"look" | "filter" | "display" | null>(null);
@@ -214,7 +219,18 @@ export function GraphIsland({
       <LookMenu pane={pane} menu={menu("look")} />
       <Gap />
       {isThread ? (
-        <ThreadFilter pane={pane} entries={entries ?? []} menu={menu("filter")} />
+        <>
+          <ToggleGroup
+            aria-label="What colors the files"
+            value={[view.mono ? "mono" : "type"]}
+            onValueChange={([value]) => {
+              if (value) setGraphFilters(pane, { mono: value === "mono" });
+            }}
+          >
+            <Choices of={THREAD_COLORS} />
+          </ToggleGroup>
+          <ThreadFilter pane={pane} entries={entries ?? []} menu={menu("filter")} />
+        </>
       ) : (
         <>
           <ToggleGroup
