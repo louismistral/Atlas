@@ -2,14 +2,9 @@
 // dossier au centre ; ils restent tant qu'Atlas est ouvert. Les derniers réglages choisis sont gardés sur l'appareil,
 // pour les prochains graphes.
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  type EnvironmentId,
-  type GraphRoot,
-  type GraphScan,
-  type GraphThreadEntry,
-  type ScopedThreadRef,
-  ThreadId,
-} from "@t3tools/contracts";
+import { type GraphRoot, type GraphScan, type GraphThreadEntry } from "@t3tools/contracts/atlas";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 

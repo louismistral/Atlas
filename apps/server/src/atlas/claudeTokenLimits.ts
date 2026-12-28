@@ -5,7 +5,7 @@ import type {
   ProviderUsageLimitsUpdate,
   ServerProviderUsageLimits,
   ServerProviderUsageWindow,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerUsageLimits";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { makeUsageLimits } from "@t3tools/provider-core/server/usageLimits";

@@ -1,5 +1,5 @@
 // [Atlas] A35 : By thread, ce qu'une session a lu, dans l'ordre. Logique pure.
-import type { GraphCompaction, GraphRead, GraphThreadEntry } from "@t3tools/contracts";
+import type { GraphCompaction, GraphRead, GraphThreadEntry } from "@t3tools/contracts/atlas";
 
 import type { GraphFamily, GraphFile } from "./families";
 import { type FileFilters, isShown } from "./graph";

@@ -1,6 +1,6 @@
 // [Atlas] A35 : les liens du graphe. En mode Links ils font le graphe : tous les markdown, plus ce qu'ils citent.
 // En mode Folders ils se dessinent par-dessus l'arbre. Logique pure.
-import { graphIsMarkdown, type GraphScan } from "@t3tools/contracts";
+import { graphIsMarkdown, type GraphScan } from "@t3tools/contracts/atlas";
 import { type GraphFile, type SortedFolder, sortFolder } from "./families";
 import {
   type FileFilters,

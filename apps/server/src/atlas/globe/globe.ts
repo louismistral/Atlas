@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/global-date, effecttsgo/global-timers -- le jour du compteur d'appels, à partir de l'heure donnée.
 // [Atlas] A36 : ce que le globe sait des commandes, et quand il le relit. Tracklog a les accès aux boutiques et rend
 // les commandes et les totaux ; ici on les garde, on les place, et on compte les appels faits à Etsy.
-import type { GlobeData, GlobeDay, GlobeOrder, GlobeShop } from "@t3tools/contracts";
+import type { GlobeData, GlobeDay, GlobeOrder, GlobeShop } from "@t3tools/contracts/atlas";
 
 import type { Line } from "./live.ts";
 import type { Address, Place } from "./places.ts";

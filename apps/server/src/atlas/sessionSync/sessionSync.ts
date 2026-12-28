@@ -20,7 +20,7 @@ import * as AgentSessionImporter from "../../project/AgentSessionImporter.ts";
 import * as AgentSessionScanner from "../../project/AgentSessionScanner.ts";
 import * as ProjectService from "../../project/ProjectService.ts";
 import * as ServerConfig from "../../config.ts";
-import { CommandId, ProjectId } from "@t3tools/contracts";
+import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { createDesktopRecord, knownCliSessionIds } from "./desktopRecords.ts";
 import { openClaudeSessionIds, refreshSessionFiles } from "./keepOpenSessions.ts";
 import {

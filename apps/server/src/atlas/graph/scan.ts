@@ -11,7 +11,7 @@ import {
   graphMother,
   type GraphRoot,
   type GraphScan,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/atlas";
 
 export const TECHNICAL_FOLDERS = new Set([
   ".deps",

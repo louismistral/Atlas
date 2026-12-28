@@ -1,5 +1,5 @@
 // [Atlas] A36 : les données du globe, relues tant qu'il est ouvert, et ses réglages, gardés sur l'appareil.
-import type { GlobeData } from "@t3tools/contracts";
+import type { GlobeData } from "@t3tools/contracts/atlas";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 

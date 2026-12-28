@@ -1,6 +1,6 @@
 // [Atlas] A35 : du dossier lu par le serveur aux points du graphe. Arbre radial : un cercle par niveau,
 // l'angle partagé selon le nombre de feuilles. Logique pure.
-import { GRAPH_MEMORY, GRAPH_SECOND_BRAIN, graphMother } from "@t3tools/contracts";
+import { GRAPH_MEMORY, GRAPH_SECOND_BRAIN, graphMother } from "@t3tools/contracts/atlas";
 import {
   GRAPH_DIVISIONS,
   GRAPH_FAMILIES,

@@ -1,6 +1,6 @@
 // [Atlas] A4 : cumule les jetons de chaque appel d'un tour Claude (fil principal) pour la barre du cache.
 // Chaque message a un usage cumulatif (message_start puis message_delta) : on garde le dernier par message.
-import type { AtlasTurnTokens } from "@t3tools/contracts";
+import type { AtlasTurnTokens } from "@t3tools/contracts/atlas";
 
 interface ClaudeUsage {
   readonly input_tokens?: number | null | undefined;

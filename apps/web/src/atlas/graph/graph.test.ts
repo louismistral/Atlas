@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- lit les fichiers source de T3.
 // [Atlas] A35 : calcul du graphe des fichiers et branchement du panneau.
 import * as NodeFS from "node:fs";
-import type { GraphFolder, GraphScan } from "@t3tools/contracts";
+import type { GraphFolder, GraphScan } from "@t3tools/contracts/atlas";
 import { expect, it, vi } from "vite-plus/test";
 import { wordsHast } from "../../markdown/wordsHast";
 import { fitCamera, fitRound, keepInPlace, zoomCamera } from "./camera";

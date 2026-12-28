@@ -2,7 +2,7 @@
 // [Atlas] A36 : protège le globe côté serveur (appels à Etsy, commandes gardées, placement, route).
 import * as NodeFS from "node:fs";
 import * as NodeZlib from "node:zlib";
-import type { GlobeDay } from "@t3tools/contracts";
+import type { GlobeDay } from "@t3tools/contracts/atlas";
 import { describe, expect, it } from "vite-plus/test";
 
 import { AUTO_LIMIT, createGlobe, EMPTY_STATE, type GlobeState, isDue } from "./globe.ts";

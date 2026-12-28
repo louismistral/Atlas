@@ -3,7 +3,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { graphOpensOutside } from "@t3tools/contracts";
+import { graphOpensOutside } from "@t3tools/contracts/atlas";
 import { expect, it } from "vite-plus/test";
 import { isMotherNote, listFolders, listRoots, scanFolder } from "./scan.ts";
 

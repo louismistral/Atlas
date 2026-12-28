@@ -1,6 +1,6 @@
 // [Atlas] A35 : en haut à gauche du graphe, le projet au centre. Le survoler ouvre l'arborescence, du second brain aux
 // projets, puis `.claude` ; un clic en met un au centre. C'est par là qu'on saute d'un dossier mère à l'autre.
-import type { GraphFolder, GraphRoot } from "@t3tools/contracts";
+import type { GraphFolder, GraphRoot } from "@t3tools/contracts/atlas";
 import { ArrowLeftRightIcon, ChevronDownIcon } from "lucide-react";
 import { Fragment, useEffect } from "react";
 

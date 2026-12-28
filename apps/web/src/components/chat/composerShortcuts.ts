@@ -1,4 +1,5 @@
-import { ATLAS_EFFORT_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts"; // [Atlas] A28
+import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
+import { ATLAS_EFFORT_KEYBINDING_COMMANDS } from "@t3tools/contracts/keybindings"; // [Atlas] A28
 import type { ComposerHandleRef } from "../../composerHandleContext";
 import type { BranchToolbarHandle } from "../BranchToolbar";
 import { closeOpenPopups } from "../ui/open-popups";

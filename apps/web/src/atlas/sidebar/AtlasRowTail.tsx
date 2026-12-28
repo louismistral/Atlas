@@ -1,5 +1,5 @@
 // [Atlas] A16 : fin de ligne de la barre Atlas : mini barre du cache, temps, icône d'état (ou cache chaud).
-import { atlasWarmCount } from "@t3tools/contracts";
+import { atlasWarmCount } from "@t3tools/contracts/atlas";
 import { FlameIcon } from "lucide-react";
 import type { ReactNode } from "react";
 

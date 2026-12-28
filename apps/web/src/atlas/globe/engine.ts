@@ -1,6 +1,6 @@
 // [Atlas] A36 : le globe en mouvement, hors de React : caméra, temps, traits, commandes en direct et gestes. React lit
 // `view` pour les textes et les boutons ; ce qui bouge à chaque image s'écrit directement dans la page.
-import type { GlobeData } from "@t3tools/contracts";
+import type { GlobeData } from "@t3tools/contracts/atlas";
 import { createStore } from "zustand/vanilla";
 
 import { observeResize } from "../../lib/observeResize";

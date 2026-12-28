@@ -1,6 +1,6 @@
 // [Atlas] A3 : quotas de chaque compte connecté en bas à gauche de la barre, toujours visibles (comme Atlas).
 import { useAtomValue } from "@effect/atom-react";
-import type { ServerProviderUsageWindow } from "@t3tools/contracts";
+import type { ServerProviderUsageWindow } from "@t3tools/contracts/providerUsageLimits";
 import { collectLimitAccounts } from "@t3tools/shared/usageLimits";
 import { formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
 import { useNavigate } from "@tanstack/react-router";

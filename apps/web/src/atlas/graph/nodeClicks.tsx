@@ -1,6 +1,6 @@
 // [Atlas] A35 : un clic, un double-clic ou un clic droit sur un nœud, et la bulle du nœud survolé : pareils dans tous
 // les graphes.
-import { graphOpensOutside } from "@t3tools/contracts";
+import { graphOpensOutside } from "@t3tools/contracts/atlas";
 import { type MouseEvent, useRef } from "react";
 
 import { contextMenuSourceOf } from "../../contextMenuSource";

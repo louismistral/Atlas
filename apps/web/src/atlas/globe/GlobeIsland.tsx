@@ -1,6 +1,6 @@
 // [Atlas] A36 : la barre flottante du globe, comme celle du graphe : lecture, détail, boutiques, rotation, relecture,
 // cadrage.
-import type { GlobeShop } from "@t3tools/contracts";
+import type { GlobeShop } from "@t3tools/contracts/atlas";
 import {
   MaximizeIcon,
   PauseIcon,
@@ -10,6 +10,7 @@ import {
   SlidersHorizontalIcon,
   TriangleAlertIcon,
 } from "lucide-react";
+import { useMessages } from "gt-react";
 import { useStore } from "zustand";
 
 import { FileSurfaceAction } from "../../components/files/fileSurfaceChrome";
@@ -19,7 +20,7 @@ import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";
 import { Spinner } from "../../components/ui/spinner";
 import { Switch } from "../../components/ui/switch";
 import { Toggle } from "../../components/ui/toggle";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { cn } from "../../lib/utils";
 import { SETTING, SettingValue } from "../graph/GraphIsland";
 import { Slider } from "../Slider";
@@ -162,15 +163,18 @@ function BarsPopover() {
   );
 }
 
-const Checked = ({ at, problem }: { readonly at: number | null; readonly problem: boolean }) => (
-  <>
-    {problem ? "Could not check for new orders. " : ""}
-    {at === null
-      ? "Not updated yet"
-      : `Updated ${formatRelativeTimeLabel(new Date(at).toISOString())}`}
-    . Click to check now.
-  </>
-);
+function Checked({ at, problem }: { readonly at: number | null; readonly problem: boolean }) {
+  const m = useMessages();
+  return (
+    <>
+      {problem ? "Could not check for new orders. " : ""}
+      {at === null
+        ? "Not updated yet"
+        : `Updated ${formatRelativeTimeLabel(new Date(at).toISOString(), m)}`}
+      . Click to check now.
+    </>
+  );
+}
 function CheckButton() {
   const { data, isLost } = useGlobeData();
   const hasProblem = isLost || data?.problem === "failed";

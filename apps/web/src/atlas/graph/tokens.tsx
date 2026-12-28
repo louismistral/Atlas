@@ -1,5 +1,5 @@
 // [Atlas] A35 : combien un markdown coûte au modèle, écrit court ; et son étiquette en haut du panneau de fichier de T3.
-import { graphTokens } from "@t3tools/contracts";
+import { graphTokens } from "@t3tools/contracts/atlas";
 
 import { Badge } from "../../components/ui/badge";
 import { SharedTooltipTrigger } from "../../components/ui/shared-tooltip";

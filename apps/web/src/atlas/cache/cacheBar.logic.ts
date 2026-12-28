@@ -1,5 +1,6 @@
 // [Atlas] A4 : calculs de la barre du cache (logique pure, testée).
-import type { AtlasTurnTokens, OrchestrationV2ProviderTurn } from "@t3tools/contracts";
+import type { AtlasTurnTokens } from "@t3tools/contracts/atlas";
+import type { OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
 
 type Turn = Pick<OrchestrationV2ProviderTurn, "tokenUsage" | "model">;
 type Usage = NonNullable<Turn["tokenUsage"]>;

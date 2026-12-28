@@ -1,6 +1,6 @@
 // [Atlas] A36 : la carte du globe. Des contours en degrés, posés sur une sphère de rayon 1.
 // Pays et régions : Natural Earth 10 m (domaine public), allégé et découpé en arcs partagés (TopoJSON).
-import type { GlobeOrder } from "@t3tools/contracts";
+import type { GlobeOrder } from "@t3tools/contracts/atlas";
 
 export type Vec = readonly [number, number, number];
 export type Point = readonly [lon: number, lat: number];

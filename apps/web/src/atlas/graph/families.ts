@@ -1,6 +1,6 @@
 // [Atlas] A35 : range chaque fichier du graphe dans une famille selon ce que Louis en fait, puis dans une
 // division. Seuls le nom et l'emplacement comptent : aucun fichier n'est ouvert.
-import { graphExtension, type GraphFolder } from "@t3tools/contracts";
+import { graphExtension, type GraphFolder } from "@t3tools/contracts/atlas";
 
 import { localDay } from "../globe/orders";
 

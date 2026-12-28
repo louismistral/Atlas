@@ -12,7 +12,7 @@ import {
   graphIsMarkdown,
   graphMother,
   graphTokens,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/atlas";
 
 import { nameNotionPages } from "./notion.ts";
 import { scanFolder, secondBrain, TECHNICAL_FOLDERS } from "./scan.ts";

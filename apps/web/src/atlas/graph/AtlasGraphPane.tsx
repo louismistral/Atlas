@@ -6,10 +6,12 @@ import {
   scopedThreadKey,
   scopeProjectRef,
 } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, graphMother, type ScopedThreadRef } from "@t3tools/contracts";
+import { graphMother } from "@t3tools/contracts/atlas";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { useNavigate } from "@tanstack/react-router";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { ArrowLeftIcon, ArrowRightIcon, WaypointsIcon } from "lucide-react";
 import {
   type CSSProperties,

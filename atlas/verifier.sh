@@ -22,6 +22,8 @@ if git rev-parse -q --verify "$base^{commit}" >/dev/null; then
   for f in $(git diff --name-only "$base" -- . ':!ATLAS.md' ':!**/atlas/**' ':!atlas/**' ':!apps/web/src/routeTree.gen.ts'); do
     [ -f "$f" ] || continue
     [ "$f" = pnpm-lock.yaml ] && { ko "pnpm-lock.yaml diffère de T3 (git checkout $base -- pnpm-lock.yaml, sauf dépendance ajoutée par nous et notée dans ATLAS.md)"; continue; }
+    # Un JSON n'a pas de commentaire : il passe si chaque ligne changée nomme atlas (ex. l'export `./atlas` des contrats).
+    case "$f" in *.json) git diff "$base" -- "$f" | grep -E '^[-+][^-+]' | grep -viq atlas || continue ;; esac
     grep -q '\[Atlas\]' "$f" || ko "$f (fichier de T3) modifié sans marqueur [Atlas] Ax"
   done
 else

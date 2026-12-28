@@ -6,7 +6,8 @@ import {
   keptProviderTurns,
   latestProviderTurnTokenUsage,
 } from "@t3tools/client-runtime/state/context-window";
-import type { GraphThreadEntry, ScopedThreadRef } from "@t3tools/contracts";
+import type { GraphThreadEntry } from "@t3tools/contracts/atlas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useEffect, useState } from "react";
 
 import { Spinner } from "../../components/ui/spinner";

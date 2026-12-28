@@ -1,6 +1,6 @@
 // [Atlas] A35 : `[[chemin]]` devient un lien cliquable dans les messages et les fichiers mis en forme. Le serveur
 // trouve le fichier au clic, avec les mêmes règles que le graphe.
-import type { ScopedThreadRef } from "@t3tools/contracts";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import type { ReactNode } from "react";
 
 import { toastManager } from "../../components/ui/toast";

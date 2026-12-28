@@ -17,7 +17,7 @@ import {
   SlidersHorizontalIcon,
   TriangleAlertIcon,
 } from "lucide-react";
-import type { GraphThreadEntry } from "@t3tools/contracts";
+import type { GraphThreadEntry } from "@t3tools/contracts/atlas";
 import { type ReactNode, useRef, useState } from "react";
 
 import { FileSurfaceAction } from "../../components/files/fileSurfaceChrome";

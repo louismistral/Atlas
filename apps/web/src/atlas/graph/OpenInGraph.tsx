@@ -1,6 +1,7 @@
 // [Atlas] A35 : l'icône du graphe derrière un lien de fichier du chat. Elle ouvre le graphe à côté, ou prend celui qui
 // est ouvert, y sélectionne le fichier et l'ouvre dans son panneau latéral.
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { WaypointsIcon } from "lucide-react";
 import { type ComponentProps, use } from "react";
 
@@ -56,7 +57,6 @@ export function MarkdownFileLinkWithGraph(props: ComponentProps<typeof MarkdownF
         environmentId={props.environmentId}
         threadRef={props.threadRef}
         findPath={props.resolveDragPath}
-        line={props.line}
       />
     </>
   );

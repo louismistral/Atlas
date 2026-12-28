@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- lit les fichiers source de T3.
 // [Atlas] A28 : Ctrl+1 à 5 règlent l'effort.
 import * as NodeFS from "node:fs";
-import type { KeybindingCommand } from "@t3tools/contracts";
+import type { KeybindingCommand } from "@t3tools/contracts/keybindings";
 import { DEFAULT_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { expect, it } from "vite-plus/test";
 import { COMPOSER_SHORTCUT_COMMANDS } from "../../components/chat/composerShortcuts";

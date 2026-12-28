@@ -4,9 +4,9 @@ import {
   atlasCacheMode,
   atlasCacheModeChanges,
   atlasWarmCount,
-  type OrchestrationV2ProviderTurn,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/atlas";
+import { type ScopedThreadRef } from "@t3tools/contracts/environment";
+import { type OrchestrationV2ProviderTurn } from "@t3tools/contracts/orchestrationV2";
 import {
   ArrowDownToLineIcon,
   ArrowUpFromLineIcon,

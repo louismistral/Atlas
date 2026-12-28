@@ -1,6 +1,6 @@
 // [Atlas] A35 : Tokens. Chaque markdown en anneau, comme Link circle, avec une barre d'autant plus longue qu'il coûte
 // cher à lire pour un agent. Les dossiers du plus lourd au plus léger, et leurs fichiers aussi.
-import { graphIsMarkdown } from "@t3tools/contracts";
+import { graphIsMarkdown } from "@t3tools/contracts/atlas";
 
 import type { GraphNode } from "../graph";
 import { linkGraph } from "../links";

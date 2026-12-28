@@ -8,7 +8,7 @@ import {
   atlasWarmQuietHour,
   atlasWarmCount,
   atlasWarmTag,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/atlas";
 import { expect, it } from "vite-plus/test";
 
 it("compact par défaut, un seul mode actif à la fois", () => {

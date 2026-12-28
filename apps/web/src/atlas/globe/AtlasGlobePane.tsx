@@ -1,6 +1,6 @@
 // [Atlas] A36 : la zone du globe des commandes. Le moteur (`engine.ts`) dessine et suit les gestes ; ici, l'en-tête,
 // les textes et les boutons.
-import type { GlobeData } from "@t3tools/contracts";
+import type { GlobeData } from "@t3tools/contracts/atlas";
 import { ExternalLinkIcon, GlobeIcon } from "lucide-react";
 import {
   type CSSProperties,

@@ -1,6 +1,6 @@
 // [Atlas] A36 : ce que le globe compte. Tout se mesure en jours locaux, avec la fraction de la journée : 20812,5 est
 // midi. Logique pure.
-import type { GlobeData, GlobeOrder } from "@t3tools/contracts";
+import type { GlobeData, GlobeOrder } from "@t3tools/contracts/atlas";
 
 import { dot, EARTH_KM, placeOrder, type Vec, type World } from "./world";
 
