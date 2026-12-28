@@ -59,6 +59,7 @@ Mobile keeps local copies of draft attachments so you can preview them and queue
 
 - **Remembered defaults**: T3 Code remembers your last provider, model, and options for new threads. A project's configured model overrides this. Leaving reasoning level or service tier unset uses the provider's default.
 - **Custom models**: Add unlisted models under **Models** on a provider's page in **Settings → Providers** (not supported for Antigravity, which uses its account catalog).
+- **Intelligence and price**: In the model picker and in **Settings → Providers**, models go from the most to the least intelligent. The first bar is the score out of 100 on Artificial Analysis's Intelligence Index, at the model's best effort. The gray bar is the API price for output, next to the most expensive model's. Point at the bars for details. A dash means the model has no score on the current version of the test. Scores refresh every day, and as soon as a new model appears. <!-- [Atlas] A38 -->
 - **Rename a built-in model across all clients**: Add an entry in the server's `userdata/settings.json`:
 
 ```json

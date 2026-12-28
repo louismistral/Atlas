@@ -76,6 +76,7 @@ import {
 } from "../../providerInstances";
 import { providerModelKey, sortProviderModelItems } from "@t3tools/client-runtime/model-ordering";
 import { hasRuntimeModelCatalog } from "../../providerModels";
+import { sortByIntelligence, useModelScores } from "../../atlas/modelScores/modelScores"; // [Atlas] A38
 
 type ModelPickerItem = {
   slug: string;
@@ -593,6 +594,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
     return instanceIds.size > 0 ? instanceIds : undefined;
   })();
 
+  // [Atlas] A38 : le modèle le plus intelligent en premier
+  const modelScores = useModelScores(instanceEntries.flatMap((entry) => entry.models));
   const flatModels = (() => {
     const out: ModelPickerItem[] = [];
     const seenKeys = new Set<string>();
@@ -636,7 +639,7 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
         });
       }
     }
-    return out;
+    return sortByIntelligence(out, modelScores); // [Atlas] A38
   })();
 
   const subProvidersByInstance = new Map(
@@ -978,7 +981,8 @@ export const ModelPickerContent = memo(function ModelPickerContent(props: {
       <div
         ref={pickerContentRef}
         className={cn(
-          "relative flex w-screen max-w-90 flex-row overflow-hidden",
+          // [Atlas] A38 : max-w-90 chez T3, plus large pour les deux barres
+          "relative flex w-screen max-w-132 flex-row overflow-hidden",
           props.docked ? "max-sm:h-56 max-sm:w-full max-sm:max-w-none" : "max-h-86.5",
         )}
         // Docked, the popup sets the height; a minimum here would overflow short windows.

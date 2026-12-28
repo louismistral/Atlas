@@ -12,6 +12,7 @@ import { textDirection } from "~/textDirection";
 import { modelPickerModelKey } from "./modelPickerKeys";
 import { ProviderInstanceIcon } from "./ProviderInstanceIcon";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { AtlasModelBars } from "../../atlas/modelScores/AtlasModelBars"; // [Atlas] A38
 
 export const ModelListRow = memo(function ModelListRow(props: {
   index: number;
@@ -116,7 +117,8 @@ export const ModelListRow = memo(function ModelListRow(props: {
         ) : null}
       </div>
 
-      <div className="flex shrink-0 items-center gap-1.5">
+      {/* [Atlas] A38 : tabular-nums, pour des raccourcis de même largeur */}
+      <div className="flex shrink-0 items-center gap-1.5 tabular-nums">
         <SharedTooltipTrigger
           render={
             <Button
@@ -145,7 +147,10 @@ export const ModelListRow = memo(function ModelListRow(props: {
           label={props.isFavorite ? gt`Remove from favorites` : gt`Add to favorites`}
           align="center"
         />
-        {props.jumpLabel ? <Kbd>{props.jumpLabel}</Kbd> : null}
+        {/* [Atlas] A38 : intelligence et prix du modèle */}
+        <AtlasModelBars slug={props.slug} />
+        {/* [Atlas] A38 : la place du raccourci, gardée pour aligner les barres */}
+        {props.jumpLabel ? <Kbd>{props.jumpLabel}</Kbd> : <span className="w-11" />}
       </div>
     </ComboboxItem>
   );

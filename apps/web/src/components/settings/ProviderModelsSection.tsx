@@ -31,6 +31,8 @@ import { Switch } from "../ui/switch";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 import { CustomModelEditor } from "./CustomModelEditor";
 import { SettingsSection } from "./settingsLayout";
+import { AtlasModelBars } from "../../atlas/modelScores/AtlasModelBars"; // [Atlas] A38
+import { intelligenceOrder, useModelScores } from "../../atlas/modelScores/modelScores"; // [Atlas] A38
 
 const UNDO_TOAST_MS = 10_000;
 const NO_SLUGS: ReadonlySet<string> = new Set();
@@ -97,8 +99,11 @@ export function ProviderModelsSection({
   const [heldPlacements, setHeldPlacements] = useState<ReadonlyMap<string, boolean>>(
     () => new Map(),
   );
+  // [Atlas] A38 : le modèle le plus intelligent en premier ; les flèches de T3 ne servent alors plus
+  const modelScores = useModelScores(models);
+  const scoreOrder = intelligenceOrder(models, modelOrder, modelScores);
   const listing = listProviderModels(
-    { models, hiddenModels, favoriteModels, modelOrder },
+    { models, hiddenModels, favoriteModels, modelOrder: scoreOrder ?? modelOrder },
     heldPlacements,
     filter,
   );
@@ -473,7 +478,7 @@ export function ProviderModelsSection({
                   isFavorite={group === "favorite"}
                   canMoveUp={rows[position - 1]?.group === group}
                   canMoveDown={rows[position + 1]?.group === group}
-                  canReorder={canWritePreferences && !isFiltering}
+                  canReorder={canWritePreferences && !isFiltering && scoreOrder === null}
                   hasMenuColumn={customModels.length > 0}
                   flagMissingReasoning={flagMissingReasoning}
                   canWritePreferences={canWritePreferences}
@@ -618,6 +623,8 @@ const ProviderModelRow = memo(function ProviderModelRow({
           </span>
         ) : null}
       </SharedTooltipTrigger>
+      {/* [Atlas] A38 : intelligence et prix du modèle */}
+      <AtlasModelBars slug={model.slug} />
       {canReorder ? (
         <span className={cn("flex shrink-0", isHidden ? "invisible" : REVEALED_ON_ROW)}>
           <SharedTooltipTrigger
