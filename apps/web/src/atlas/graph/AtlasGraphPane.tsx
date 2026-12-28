@@ -94,6 +94,7 @@ import {
   visitInGraphPanel,
 } from "./graphStore";
 import { LinksCanvas } from "./LinksCanvas";
+import { isFolderLook } from "./looks/looks";
 import { ThreadGraph, useThreadEntries } from "./ThreadGraph";
 import { useGraphTimes } from "./time";
 import { TimeRuler } from "./TimeRuler";
@@ -407,7 +408,7 @@ function GraphOfFolder(props: {
     <div className="@container flex min-h-0 min-w-0 flex-1 flex-col">
       {isThread ? null : <TimeRuler pane={pane} data={scan} />}
       <div className="relative flex min-h-0 min-w-0 flex-1">
-        {view.look ? (
+        {view.look && !isFolderLook(view.look) ? (
           <Suspense>
             <LookCanvas id={view.look} data={scan} {...canvas} />
           </Suspense>

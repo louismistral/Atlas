@@ -1,7 +1,7 @@
 // [Atlas] A35 : Web. By link en volume : les notes reliées s'attirent, le reste se repousse, et les fichiers sans lien
 // flottent autour. Les forces avancent un peu à chaque image, puis plus rien ne bouge.
-import type { FileFilters, GraphNode } from "../graph";
-import { type GraphData, linkGraph } from "../links";
+import type { GraphNode } from "../graph";
+import { type GraphData, linkGraph, type LinkFilters } from "../links";
 import type { GraphEdge } from "../simulation";
 import { firstCited } from "../time";
 import { folderLabel } from "./look";
@@ -33,10 +33,7 @@ type Place = readonly [number, number, number];
 /** La dernière toile, et ce qui l'a placée : y revenir ne recalcule rien. */
 let last: { readonly cause: string; readonly places: ReadonlyMap<string, Place> } | null = null;
 
-export function placeWeb(
-  data: GraphData,
-  view: FileFilters & { readonly notion: boolean },
-): SpaceLook {
+export function placeWeb(data: GraphData, view: LinkFilters): SpaceLook {
   const { root, points: own, plots } = readPlots(data, view);
   const graph = linkGraph(data, view);
   const points: GraphNode[] = [...own];

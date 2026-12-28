@@ -6,6 +6,22 @@
  */
 export const GRAPH_LOOKS = [
   {
+    id: "folders2",
+    label: "By folder V2",
+    mode: "folders",
+    isSpace: false,
+    isDated: false,
+    hint: "By folder before the wheel. Zooming spreads everything, and the graph never turns.",
+  },
+  {
+    id: "folders1",
+    label: "By folder V1",
+    mode: "folders",
+    isSpace: false,
+    isDated: false,
+    hint: "The very first By folder. One circle per level, and names beside the points.",
+  },
+  {
     id: "crown",
     label: "Crown",
     mode: "folders",
@@ -88,6 +104,10 @@ export const GRAPH_LOOKS = [
 ] as const;
 export type GraphLookId = (typeof GRAPH_LOOKS)[number]["id"];
 export type SpaceLookId = Extract<(typeof GRAPH_LOOKS)[number], { readonly isSpace: true }>["id"];
-export type FlatLookId = Exclude<GraphLookId, SpaceLookId>;
+/** Les dessins précédents de By folder : le même arbre, avec les mêmes réglages. */
+export type FolderLookId = "folders1" | "folders2";
+export type FlatLookId = Exclude<GraphLookId, SpaceLookId | FolderLookId>;
+export const isFolderLook = (look: GraphLookId): look is FolderLookId =>
+  look === "folders1" || look === "folders2";
 export const isSpaceLook = (look: GraphLookId): look is SpaceLookId =>
   GRAPH_LOOKS.some(({ id, isSpace }) => id === look && isSpace);

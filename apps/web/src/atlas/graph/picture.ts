@@ -20,11 +20,14 @@ const REACHED = 8;
 export interface Picture {
   readonly nodes: ReadonlyArray<GraphNode>;
   readonly edges: ReadonlyArray<GraphEdge>;
-  readonly view: Pick<GraphFilters, "mode" | "direction" | "showFolders" | "color">;
+  readonly view: Pick<GraphFilters, "mode" | "look" | "direction" | "showFolders" | "color">;
   /** Numéro du nœud survolé, et du sélectionné ; -1 : aucun. */
   readonly hovered: number;
   readonly target: number;
 }
+export const keyOf = ({ kind, path }: GraphNode) => `${kind}:${path}`;
+export const isAt = ({ kind, path }: GraphNode, selected: string | null) =>
+  path === selected && (kind === "file" || kind === "folder");
 export type Size = { readonly width: number; readonly height: number };
 
 /** Sans `showFolders`, un dossier ouvert n'est qu'un passage ; fermé, il reste : il tient lieu de ses fichiers. */
@@ -163,7 +166,8 @@ export function drawCross(
   { centerX, centerY, scale }: ReturnType<typeof screenOf>,
   { width, height }: Size,
 ) {
-  if (!node) return;
+  // Pas encore né, à la date de la règle du temps.
+  if (!node || node.alpha === 0) return;
   const x = centerX + node.x * scale;
   const y = centerY + node.y * scale;
   context.beginPath();

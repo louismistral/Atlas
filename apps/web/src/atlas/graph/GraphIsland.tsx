@@ -56,10 +56,13 @@ import {
 import {
   deepestLevel,
   DEFAULT_GRAPH_FILTERS,
+  DIAL_LIMITS,
   filterCounts,
   GRAPH_LIMITS,
   type GraphFilters,
   isExtensionOn,
+  NOTION_KINDS,
+  notionKind,
   soloFilter,
   toggled,
   toggleDivision,
@@ -74,7 +77,8 @@ import {
   useGraphView,
 } from "./graphStore";
 import type { GraphData } from "./links";
-import { GRAPH_LOOKS } from "./looks/looks";
+import { GRAPH_LOOKS, type GraphLookId, isFolderLook, isSpaceLook } from "./looks/looks";
+import { NotionDatabaseIcon, NotionPageIcon } from "./notionIcons";
 import type { GraphForces } from "./simulation";
 import { filesRead } from "./thread";
 import { togglePlay, useGraphTimes } from "./time";
@@ -112,6 +116,28 @@ const LIMITS = [
     label: "Group above",
     hint: "Folders with more items than this show a +N bubble",
     off: "Off",
+  },
+] as const;
+const percent = (value: number) => `${Math.round(value * 100)}%`;
+/** La roue de By folder. */
+const DIAL = [
+  {
+    id: "gap",
+    label: "Ring spacing",
+    hint: "The most space between two circles. Shift+scroll in the graph changes it too",
+    show: String,
+  },
+  {
+    id: "text",
+    label: "Text size",
+    hint: "Names grow from there as you zoom in. Alt+scroll in the graph changes it too",
+    show: String,
+  },
+  {
+    id: "even",
+    label: "Equal shares",
+    hint: "0%: a folder's slice follows its number of files. 100%: all slices are equal",
+    show: percent,
   },
 ] as const;
 const SHOWN = [
@@ -244,7 +270,9 @@ export function GraphIsland({
             <Choices of={COLORS} />
           </ToggleGroup>
           <ScanFilter pane={pane} scan={scan} menu={menu("filter")} />
-          {view.look ? null : <DisplayPopover pane={pane} scan={scan} menu={menu("display")} />}
+          {view.look && !isFolderLook(view.look) ? null : (
+            <DisplayPopover pane={pane} scan={scan} menu={menu("display")} />
+          )}
           <FileSurfaceAction
             label="Show the whole graph"
             onPress={() => setGraphCamera(pane, null)}
@@ -272,6 +300,9 @@ export function GraphIsland({
   );
 }
 
+/** Les anciens By folder, les styles à plat, ceux de l'espace. */
+const groupOf = (look: GraphLookId) =>
+  isFolderLook(look) ? "folders" : isSpaceLook(look) ? "space" : "flat";
 /** D'autres façons d'afficher les mêmes fichiers ; By folder et By link en sortent. */
 function LookMenu({ pane, menu }: Omit<MenuProps, "scan">) {
   const { look } = useGraphView(pane);
@@ -297,9 +328,9 @@ function LookMenu({ pane, menu }: Omit<MenuProps, "scan">) {
       </SharedTooltipTrigger>
       <MenuPopup side="top" sideOffset={8}>
         <MenuRadioGroup value={look ?? null}>
-          {GRAPH_LOOKS.map(({ id, mode, label: name, hint, isSpace }, index) => [
-            index > 0 && isSpace !== GRAPH_LOOKS[index - 1]!.isSpace ? (
-              <MenuSeparator key="space" />
+          {GRAPH_LOOKS.map(({ id, mode, label: name, hint }, index) => [
+            index > 0 && groupOf(id) !== groupOf(GRAPH_LOOKS[index - 1]!.id) ? (
+              <MenuSeparator key="group" />
             ) : null,
             <SharedTooltipTrigger
               key={id}
@@ -364,7 +395,7 @@ function ScanFilter({ pane, scan, menu }: MenuProps) {
   /** Web montre aussi, autour, les fichiers sans lien. */
   const linked = view.look === "web" ? new Map([...scan.files, ...scan.linked]) : scan.linked;
   // Tokens ne montre que des markdown.
-  const pages = byLinks && view.look !== "tokens" ? Object.keys(scan.links.notion).length : 0;
+  const pages = byLinks && view.look !== "tokens" ? Object.values(scan.links.notion) : [];
   return (
     <FilterMenu
       menu={menu}
@@ -373,9 +404,11 @@ function ScanFilter({ pane, scan, menu }: MenuProps) {
       total={scan.files.size}
       onChange={(change) => setGraphFilters(pane, change)}
       notion={{
-        count: pages,
-        isShown: view.notion,
-        onToggle: () => setGraphFilters(pane, { notion: !view.notion }),
+        counts: NOTION_KINDS.map(
+          ({ id }) => pages.filter((page) => notionKind(page) === id).length,
+        ),
+        shown: view.notion,
+        onChange: (notion) => setGraphFilters(pane, { notion }),
       }}
     />
   );
@@ -406,9 +439,10 @@ function FilterMenu(props: {
   readonly total: number;
   readonly onChange: (change: Partial<GraphFilters["thread"]>) => void;
   readonly notion?: {
-    readonly count: number;
-    readonly isShown: boolean;
-    readonly onToggle: () => void;
+    /** Dans l'ordre de `NOTION_KINDS`. */
+    readonly counts: ReadonlyArray<number>;
+    readonly shown: GraphFilters["notion"];
+    readonly onChange: (shown: GraphFilters["notion"]) => void;
   };
 }) {
   const { menu, view, files, total, onChange: setFilters, notion } = props;
@@ -440,7 +474,7 @@ function FilterMenu(props: {
     ) =>
     (alone: boolean) =>
       setFilters(alone ? soloFilter(view, target, among) : { before: null, ...toggle() });
-  const notionPages = notion?.count ?? 0;
+  const notionPages = notion?.counts.reduce((sum, count) => sum + count, 0) ?? 0;
 
   return (
     <Menu {...menu}>
@@ -525,21 +559,39 @@ function FilterMenu(props: {
         ) : null}
         {notionPages > 0 || counts.places.size > 0 ? <MenuSeparator /> : null}
         {notion && notionPages > 0 ? (
-          <FilterRow
-            checked={notion.isShown}
-            onToggle={notion.onToggle}
-            count={notionPages}
-            swatch={
-              <span
-                aria-hidden
-                className="flex size-3.5 items-center justify-center rounded-xs border border-current text-4xs leading-none font-bold"
+          <>
+            <FilterRow
+              checked={notion.shown.length > 0}
+              onToggle={() =>
+                notion.onChange(notion.shown.length > 0 ? [] : NOTION_KINDS.map(({ id }) => id))
+              }
+              count={notionPages}
+              swatch={<NotionPageIcon />}
+            >
+              Notion
+            </FilterRow>
+            {NOTION_KINDS.map(({ id, label }, index) => (
+              <FilterRow
+                key={id}
+                nested
+                checked={notion.shown.includes(id)}
+                onToggle={(alone) =>
+                  notion.onChange(
+                    // Ctrl+clic encore sur la seule allumée rallume l'autre.
+                    alone && notion.shown.length === 1 && notion.shown[0] === id
+                      ? NOTION_KINDS.map((kind) => kind.id)
+                      : alone
+                        ? [id]
+                        : toggled(notion.shown, id),
+                  )
+                }
+                count={notion.counts[index]!}
+                swatch={id === "databases" ? <NotionDatabaseIcon /> : <NotionPageIcon />}
               >
-                N
-              </span>
-            }
-          >
-            Notion
-          </FilterRow>
+                {label}
+              </FilterRow>
+            ))}
+          </>
         ) : null}
         {GRAPH_PLACES.filter(({ id }) => counts.places.has(id)).map(({ id, label }) => {
           const Icon = PLACE_ICONS[id];
@@ -647,6 +699,22 @@ function DisplayPopover({ pane, scan, menu }: MenuProps) {
                   </div>
                 );
               })}
+          {byLinks || view.look
+            ? null
+            : DIAL.map(({ id, label, hint, show }) => (
+                <div key={id} className={cn(SETTING, "grid-cols-[5.5rem_1fr_2.25rem]")}>
+                  <SharedTooltipTrigger render={<span />} label={hint}>
+                    {label}
+                  </SharedTooltipTrigger>
+                  <Slider
+                    label={label}
+                    value={view[id]}
+                    {...DIAL_LIMITS[id]}
+                    onChange={(value) => setGraphFilters(pane, { [id]: value })}
+                  />
+                  <SettingValue>{show(view[id])}</SettingValue>
+                </div>
+              ))}
           {byLinks
             ? null
             : SHOWN.map(({ id, label }) => (

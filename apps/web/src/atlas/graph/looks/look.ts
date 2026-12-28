@@ -3,7 +3,7 @@
 import type { GraphFile, SortedFolder } from "../families";
 import { familyRank, type FileFilters, type GraphNode, isShown } from "../graph";
 import type { Colors } from "../colors";
-import type { GraphData } from "../links";
+import type { GraphData, LinkFilters } from "../links";
 import { createTaken, textWidth } from "../names";
 import type { GraphEdge } from "../simulation";
 
@@ -38,10 +38,7 @@ export interface GraphLook {
   readonly reach: number;
   readonly paint: (frame: LookFrame) => void;
 }
-export type PlaceLook = (
-  data: GraphData,
-  view: FileFilters & { readonly notion: boolean },
-) => GraphLook;
+export type PlaceLook = (data: GraphData, view: LinkFilters) => GraphLook;
 
 export const TAU = 2 * Math.PI;
 export const sum = (values: ReadonlyArray<number>) => values.reduce((all, one) => all + one, 0);

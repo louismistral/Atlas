@@ -13,6 +13,14 @@ import {
 import type { GraphLookId } from "./looks/looks";
 import type { GraphForces } from "./simulation";
 
+type NotionKind = "pages" | "databases";
+export const NOTION_KINDS: ReadonlyArray<{ id: NotionKind; label: string }> = [
+  { id: "pages", label: "Pages" },
+  { id: "databases", label: "Databases" },
+];
+export const notionKind = ({ isDatabase }: { readonly isDatabase?: boolean }): NotionKind =>
+  isDatabase ? "databases" : "pages";
+
 /** Les trois lignes de filtres. */
 interface FileChoice {
   readonly families: ReadonlyArray<GraphFamily>;
@@ -42,10 +50,16 @@ export interface GraphFilters extends FileFilters {
   readonly showLinks: boolean;
   /** Ce qu'on atteint depuis le fichier central de lien en lien, ce qui y mène, ou tout. */
   readonly direction: "links" | "backlinks" | "both";
-  readonly notion: boolean;
+  /** Ce qu'on montre de Notion. */
+  readonly notion: ReadonlyArray<NotionKind>;
   readonly forces: GraphForces;
   /** Ce que dit la couleur d'un fichier. */
   readonly color: "type" | "age";
+  /** La roue de By folder : l'écart maximum des cercles et la taille des noms, en pixels. */
+  readonly gap: number;
+  readonly text: number;
+  /** De 0, un angle selon le nombre de fichiers, à 1, le même pour tous. */
+  readonly even: number;
   /** By thread sans couleurs : les quantités seules. */
   readonly mono: boolean;
   /** Les filtres de By thread, à part : une session lit de tout, les autres graphes montrent d'abord les notes. */
@@ -64,9 +78,12 @@ export const DEFAULT_GRAPH_FILTERS: GraphFilters = {
   showFolders: true,
   showLinks: false,
   direction: "both",
-  notion: true,
+  notion: ["pages", "databases"],
   forces: { center: 1, repel: 20, link: 1, distance: 30 },
   color: "type",
+  gap: 190,
+  text: 8,
+  even: 0.75,
   mono: false,
   thread: {
     families: GRAPH_FAMILIES.map(({ id }) => id),
@@ -81,6 +98,12 @@ export const DEFAULT_GRAPH_FILTERS: GraphFilters = {
 export const GRAPH_LIMITS = {
   depth: { none: 99 },
   bundle: { max: 300, none: 99_999 },
+} as const;
+
+export const DIAL_LIMITS = {
+  gap: { min: 50, max: 420, step: 5 },
+  text: { min: 6, max: 18, step: 0.5 },
+  even: { min: 0, max: 1, step: 0.05 },
 } as const;
 
 export interface GraphNode {
@@ -180,7 +203,9 @@ const NODE_SPACING = 14;
  * Le rayon d'un cercle, en écarts : le premier est plus près, le centre n'a pas de nom le long d'un rayon ; ses
  * dossiers, les plus utiles pour se repérer, ont plus de place pour le leur.
  */
-const ringOf = (level: number) => (level === 0 ? 0 : level === 1 ? 0.7 : level - 0.05);
+const quietRing = (level: number) => (level === 0 ? 0 : level === 1 ? 0.7 : level - 0.05);
+/** Ceux de By folder V1 : le même écart partout. */
+export const firstRing = (level: number) => level;
 
 /**
  * Le dossier à mettre au centre pour montrer `path` : celui de la session s'il le contient, sinon son projet, sinon
@@ -317,6 +342,7 @@ export function buildGraph(
   tree: SortedFolder,
   view: FileFilters & Pick<GraphFilters, "depth" | "bundle">,
   { selected = null, expanded = [] }: GraphOpened = {},
+  ringOf = quietRing,
 ): GraphNode[] {
   const holdsSelected = (path: string) =>
     selected !== null && (path === "" || path === selected || selected.startsWith(`${path}/`));

@@ -15,20 +15,25 @@ import {
   zoomCamera,
 } from "./camera";
 import { type Colors, ColorSwatches, createFileColor, readColors } from "./colors";
-import type { GraphNode } from "./graph";
+import { isDialView } from "./dial";
+import { drawFirstTree } from "./firstTree";
+import type { GraphFilters, GraphNode } from "./graph";
 import { setGraphCamera, useGraphCamera, useGraphView } from "./graphStore";
 import { type GraphData, linkSide } from "./links";
 import type { GraphLook } from "./looks/look";
 import { type GraphScene, moveScene, sceneOf } from "./motion";
 import { createTaken, textWidth } from "./names";
 import { type NodeActions, NodeHint, useNodeClicks } from "./nodeClicks";
+import { DATABASE_PATH, DATABASE_SIDE } from "./notionIcons";
 import {
   clearCanvas,
   drawCross,
   drawEdges,
   type Highlight,
   highlight,
+  isAt,
   isPassage,
+  keyOf,
   NEAR,
   type Picture,
   screenOf,
@@ -55,14 +60,26 @@ const TRAVEL_MS = 620;
 /** Le zoom rejoint ce que demande la molette : les deux tiers du chemin en ce temps. */
 const ZOOM_MS = 70;
 
-const keyOf = ({ kind, path }: GraphNode) => `${kind}:${path}`;
-/** Placé par les liens : plus gros quand il en a plus. */
-const linkedSize = ({ level, degree = 0 }: GraphNode, scale: number) =>
-  (level === 0 ? 12 : Math.min(10, 4 + Math.sqrt(degree) * 0.8)) *
-  Math.max(0.55, Math.min(1.25, scale));
+/** By folder V2 ; V1 se dessine comme les liens. */
+const isQuietView = ({ mode, look }: Pick<GraphFilters, "mode" | "look">) =>
+  mode === "folders" && look !== "folders1";
 
-const isAt = ({ kind, path }: GraphNode, selected: string | null) =>
-  path === selected && (kind === "file" || kind === "folder");
+/** Placé par les liens : plus gros quand il en a plus. Dans By folder V1, chaque sorte de nœud a sa taille. */
+function linkedSize({ kind, level, degree }: GraphNode, scale: number) {
+  const size =
+    level === 0
+      ? 12
+      : degree !== undefined
+        ? Math.min(10, 4 + Math.sqrt(degree) * 0.8)
+        : kind === "file"
+          ? 4.5
+          : kind === "more"
+            ? 9
+            : 5.5;
+  return size * Math.max(0.55, Math.min(1.25, scale));
+}
+
+let databasePath: Path2D | null = null;
 
 interface GraphLabel {
   readonly index: number;
@@ -72,21 +89,26 @@ interface GraphLabel {
   readonly left: number;
   readonly top: number;
 }
-/** Placés par les liens : les noms qui se chevaucheraient attendent le zoom, les plus liés passent d'abord. */
+/**
+ * Les noms qui se chevaucheraient attendent le zoom. Placés par les liens, les plus liés passent d'abord ; dans
+ * By folder V1, les dossiers, et un nom est à côté de son nœud, vers l'extérieur.
+ */
 function placeLabels(
   context: CanvasRenderingContext2D,
-  { nodes, target }: Pick<Picture, "nodes" | "target">,
-  { has, isDim }: Highlight,
+  { nodes, target, view }: Pick<Picture, "nodes" | "target" | "view">,
+  { has, isDim, isDrawn }: Highlight,
   camera: GraphCamera,
   size: Size,
 ): GraphLabel[] {
   const { centerX, centerY, scale } = screenOf(camera, size);
   const fontFamily = getComputedStyle(context.canvas).fontFamily;
   const fontSize = Math.max(10, Math.min(13, 11 * scale));
+  const isTree = view.mode === "folders";
   const rankOf = (node: GraphNode, index: number) => {
     const degree = node.degree ?? 0;
     if (has(index, TRAIL) || index === target) return node.level;
     if (isDim(node, index)) return 1000 + node.level - degree;
+    if (isTree) return (node.kind === "file" ? 200 : 100) + node.level;
     return node.level === 0 ? 1 : (has(index, NEAR) ? 100 : 200) - degree;
   };
   const named: Array<{ node: GraphNode; index: number; x: number; y: number; rank: number }> = [];
@@ -94,24 +116,30 @@ function placeLabels(
     const x = centerX + node.x * scale;
     const y = centerY + node.y * scale;
     if (x < -60 || y < -20 || x > size.width + 60 || y > size.height + 20) return;
-    if (node.alpha === 0) return;
+    if (node.alpha === 0 || !isDrawn(node, index)) return;
     const rank = rankOf(node, index);
     // De loin, un grand graphe ne nomme que ses fichiers les plus liés ; zoomer montre les autres.
-    if (scale > 0.5 || (node.degree ?? 0) >= 4 / scale || rank < 100)
+    if (isTree || scale > 0.5 || (node.degree ?? 0) >= 4 / scale || rank < 100)
       named.push({ node, index, x, y, rank });
   });
   const taken = createTaken(fontSize + 2);
   const labels: GraphLabel[] = [];
   for (const { node, index, x, y } of named.toSorted((a, b) => a.rank - b.rank)) {
     const lit = has(index, TRAIL);
-    const top = linkedSize(node, scale) + 11;
+    const radius = linkedSize(node, scale);
+    const isUnder = !isTree || node.level === 0;
+    const isLeft = !isUnder && Math.cos(node.angle) < -0.05;
+    const edge = isUnder ? 0 : isLeft ? -radius - 5 : radius + 5;
+    const top = isUnder ? radius + 11 : 0;
     // Le nom commence déjà dans un autre : inutile de le mesurer, c'est ce qui coûte.
-    if (!lit && taken.covers(x, y + top)) continue;
+    if (!lit && taken.covers(x + edge, y + top)) continue;
     const longest = lit || node.level === 0 ? 60 : 26;
-    const text = node.name.length > longest ? `${node.name.slice(0, longest - 1)}…` : node.name;
-    const font = `${node.level > 0 ? 400 : 600} ${node.level === 0 ? 13 : fontSize}px ${fontFamily}`;
+    const name = node.name.length > longest ? `${node.name.slice(0, longest - 1)}…` : node.name;
+    const isFolder = node.kind === "folder";
+    const text = isFolder && !node.open ? `${name} · ${node.count.toLocaleString("en-US")}` : name;
+    const font = `${node.level > 0 && !isFolder ? 400 : 600} ${node.level === 0 ? 13 : fontSize}px ${fontFamily}`;
     const width = textWidth(context, font, text);
-    const left = -width / 2;
+    const left = isUnder ? -width / 2 : isLeft ? edge - width : edge;
     const box = [
       x + left - 2,
       y + top - fontSize / 2 - 1,
@@ -125,7 +153,7 @@ function placeLabels(
   return labels;
 }
 
-/** Une page Notion est un « N » ; une base de données, un petit tableau. */
+/** Une page Notion est un « N » ; une base de données, trois cylindres empilés. */
 function drawNotion(
   context: CanvasRenderingContext2D,
   colors: Colors,
@@ -134,21 +162,25 @@ function drawNotion(
   y: number,
   radius: number,
 ) {
-  context.beginPath();
-  context.roundRect(x - radius, y - radius, radius * 2, radius * 2, radius * 0.35);
   context.fillStyle = colors.background;
-  context.fill();
-  if (isDatabase) {
-    const line = y - radius * 0.3;
-    context.moveTo(x - radius, line);
-    context.lineTo(x + radius, line);
-    context.moveTo(x - radius * 0.15, line);
-    context.lineTo(x - radius * 0.15, y + radius);
-  }
   context.strokeStyle = colors.foreground;
   context.lineWidth = 1.2;
+  if (isDatabase) {
+    const base = context.getTransform();
+    const scale = (radius * 1.15) / (DATABASE_SIDE / 2);
+    context.translate(x - radius * 1.15, y - radius * 1.15);
+    context.scale(scale, scale);
+    context.lineWidth = 1.2 / scale;
+    databasePath ??= new Path2D(DATABASE_PATH);
+    context.fill(databasePath);
+    context.stroke(databasePath);
+    context.setTransform(base);
+    return;
+  }
+  context.beginPath();
+  context.roundRect(x - radius, y - radius, radius * 2, radius * 2, radius * 0.35);
+  context.fill();
   context.stroke();
-  if (isDatabase) return;
   context.font = `700 ${radius * 1.5}px ${getComputedStyle(context.canvas).fontFamily}`;
   context.textAlign = "center";
   context.textBaseline = "middle";
@@ -157,7 +189,7 @@ function drawNotion(
   context.textAlign = "start";
 }
 
-/** Le graphe placé par les liens. `nodes` : ceux du dessin ou, à une date passée, leurs copies. */
+/** Le graphe placé par les liens, ou By folder V1. `nodes` : ceux du dessin ou, en route, leurs copies. */
 function drawLinked(
   context: CanvasRenderingContext2D,
   colors: Colors,
@@ -169,19 +201,22 @@ function drawLinked(
   size: Size,
   day: number,
 ) {
-  const { has, dim, isDim } = lit;
+  const { has, dim, isDim, isDrawn } = lit;
   const { width, height } = size;
+  const isTree = view.mode === "folders";
   const screen = screenOf(camera, size);
   const { centerX, centerY, scale } = screen;
   const fileColor = createFileColor(colors, view.color, day);
   clearCanvas(context, size);
-  drawEdges(context, colors, nodes, lit, screen, 0.5, (node) => linkedSize(node, scale));
+  if (isTree) drawFirstTree(context, colors, nodes, lit, screen, size);
+  const bend = isTree ? 0.28 : 0.5;
+  drawEdges(context, colors, nodes, lit, screen, bend, (node) => linkedSize(node, scale));
   drawCross(context, colors, nodes[target], screen, size);
   nodes.forEach((node, index) => {
     if (node.alpha === 0) return;
     const x = centerX + node.x * scale;
     const y = centerY + node.y * scale;
-    if (x < -20 || y < -20 || x > width + 20 || y > height + 20) return;
+    if (x < -20 || y < -20 || x > width + 20 || y > height + 20 || !isDrawn(node, index)) return;
     const radius = linkedSize(node, scale);
     context.globalAlpha = (isDim(node, index) ? dim.node : 1) * (node.alpha ?? 1);
     if (index === target) {
@@ -197,8 +232,20 @@ function drawLinked(
     }
     context.beginPath();
     context.arc(x, y, radius, 0, 2 * Math.PI);
-    context.fillStyle = fileColor(node);
+    const isMore = node.kind === "more";
+    context.fillStyle =
+      node.kind === "file"
+        ? fileColor(node)
+        : isMore || node.open
+          ? colors.background
+          : colors.foreground;
     context.fill();
+    if (node.kind === "file") return;
+    context.strokeStyle = isMore ? colors.muted : colors.foreground;
+    context.lineWidth = 1.6;
+    context.setLineDash(isMore ? [3, 2] : []);
+    context.stroke();
+    context.setLineDash([]);
   });
 
   context.textBaseline = "middle";
@@ -321,8 +368,10 @@ function present(
       : { nodes, folder, scene };
   }
   const lit = highlight(picture);
-  const isQuiet = !look && view.mode === "folders";
-  const quiet = isQuiet ? placeQuietNames(context, picture, lit, camera, size, names.anchor) : null;
+  const quiet =
+    !look && isQuietView(view)
+      ? placeQuietNames(context, picture, lit, camera, size, names.anchor)
+      : null;
   names.shown.current = quiet;
   const labels = look || quiet ? [] : placeLabels(context, picture, lit, camera, size);
   let frame = 0;
@@ -435,7 +484,7 @@ function presentPast(
     const at = Math.min(day, today());
     if (look)
       drawLook(context, colors, look, nodes, 1, past.isMoving(), lit, picture, camera, size, at);
-    else if (picture.view.mode === "folders") {
+    else if (isQuietView(picture.view)) {
       const then = { ...picture, nodes };
       const quiet = placeQuietNames(context, then, lit, camera, size, names.anchor);
       names.shown.current = quiet;
@@ -493,8 +542,10 @@ export function GraphCanvas(
   const view = useGraphView(pane);
   // Le canvas ne suit pas les couleurs du thème : il se redessine quand il change.
   const theme = useTheme();
-  const saved = useGraphCamera(pane);
-  const isQuiet = !look && view.mode === "folders";
+  const kept = useGraphCamera(pane);
+  // Celui de la roue ne vaut rien ici.
+  const saved = isDialView(kept) ? null : kept;
+  const isQuiet = !look && isQuietView(view);
   const whole = look
     ? fitReach(look.reach, size)
     : isQuiet

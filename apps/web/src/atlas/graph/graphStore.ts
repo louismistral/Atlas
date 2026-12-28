@@ -15,6 +15,7 @@ import { useProject, useQuietThreadShell } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { atlasRequest } from "../request";
 import type { GraphCamera } from "./camera";
+import { isDialView } from "./dial";
 import { GRAPH_LOOKS } from "./looks/looks";
 import { useGraphTimes } from "./time";
 import {
@@ -72,13 +73,15 @@ export const useGraphStore = create<GraphStore>()(
     }),
     {
       name: "atlas:graph",
-      version: 9,
+      version: 10,
       // Version 1 : d'autres familles, les filtres repartent de zéro. Version 5 : Group above a un
       // curseur ; un seuil plus haut que son bout veut dire sans limite. Versions 6 à 9 : `showFolders`, `color`,
-      // `thread`, `mono`.
+      // `thread`, `mono`. Version 10 : la roue, et ce qu'on montre de Notion n'est plus oui ou non.
       migrate: (saved, version) => {
         const kept = saved as Pick<GraphStore, "filters" | "lastFolder" | "lastSession">;
         const filters = { ...DEFAULT_GRAPH_FILTERS, ...(version > 1 && kept.filters) };
+        if (!Array.isArray(filters.notion))
+          filters.notion = filters.notion ? DEFAULT_GRAPH_FILTERS.notion : [];
         const { max, none } = GRAPH_LIMITS.bundle;
         return { ...kept, filters: filters.bundle > max ? { ...filters, bundle: none } : filters };
       },
@@ -144,7 +147,8 @@ export function expandGraphFolder(pane: GraphPane, node: GraphNode, selected: st
     selected,
     expanded: expandedInside(pane.folder, expanded),
   }).find((entry) => entry.kind === "folder" && entry.path === path);
-  if (camera && moved)
+  // La roue retient elle-même la place du dossier.
+  if (camera && moved && !isDialView(camera))
     setGraphCamera(pane, {
       x: camera.x + moved.x - node.x,
       y: camera.y + moved.y - node.y,

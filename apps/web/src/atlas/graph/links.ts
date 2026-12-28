@@ -9,6 +9,7 @@ import {
   type GraphNode,
   isElsewhere,
   isShown,
+  notionKind,
 } from "./graph";
 import type { GraphEdge } from "./simulation";
 
@@ -78,9 +79,10 @@ export function followLinks<Point>(
   return links.filter((pair) => reached.has(pair[near]));
 }
 
-type LinkFilters = FileFilters & { readonly notion: boolean };
+export type LinkFilters = FileFilters & Pick<GraphFilters, "notion">;
 const passesIn = (data: GraphData, view: LinkFilters) => (path: string) => {
-  if (path.startsWith(NOTION)) return view.notion;
+  const page = data.links.notion[path];
+  if (page) return view.notion.includes(notionKind(page));
   const file = data.linked.get(path);
   return file !== undefined && isShown(file, view);
 };

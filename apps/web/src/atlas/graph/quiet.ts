@@ -1,6 +1,7 @@
 // [Atlas] A35 : le dessin de By folder, au calme. Un fichier est un point ; un nom suit le rayon, toujours vers
 // l'extérieur, et les branches d'un dossier partent de la fin de son nom. Les trois premiers niveaux sont nommés
-// d'abord, le reste quand le zoom lui fait de la place ; survoler un fichier nomme ses voisins.
+// d'abord, le reste quand le zoom lui fait de la place ; survoler un fichier nomme ses voisins. La roue (`dial.ts`) et
+// By folder V2 le partagent, chacun avec son style.
 import type { GraphCamera } from "./camera";
 import { type Colors, createFileColor } from "./colors";
 import type { GraphNode } from "./graph";
@@ -21,10 +22,8 @@ import {
 
 /** Les niveaux qui servent à se repérer : nommés même de loin. */
 const LANDMARKS = 3;
-/** La place d'un nom sur son cercle, en pixels ; en dessous d'`ENTERS` il n'est pas là, à `SETTLED` il l'est en entier. */
-const LINE_PX = 12.5;
-const ENTERS = 8;
-const SETTLED = 13;
+/** La taille où s'écrivent les noms d'un style `isFluid`, avant d'être agrandis. */
+const DRAWN_PX = 10;
 const GAP = 7;
 /** Jusqu'où va le nom d'un dossier ouvert, du chemin vers le cercle suivant ; ses branches ont le reste. */
 const REACHED = 0.84;
@@ -49,6 +48,26 @@ const turnTo = (from: number, to: number) => {
 /** La place qu'un nœud a pour lui sur son cercle, en pixels. */
 const roomOf = ({ span = 0, radius }: GraphNode, scale: number) => span * radius * scale;
 
+export interface QuietStyle {
+  /** Le rayon d'un nœud, en pixels. */
+  readonly sizeOf: (node: GraphNode, scale: number) => number;
+  /** La taille de son nom, son épaisseur, et la hauteur d'une ligne. */
+  readonly pixelsOf: (node: GraphNode) => number;
+  readonly weightOf: (node: GraphNode) => number;
+  readonly lineOf: (node: GraphNode) => number;
+  /** La place d'un nom sur son cercle, en lignes : sous `enters` il n'est pas là, à `settled` il l'est en entier. */
+  readonly enters: number;
+  readonly settled: number;
+  /** Les lettres d'un nom : au plus, et au moins celles d'un dossier ouvert à l'étroit. */
+  readonly longest: number;
+  readonly least: number;
+  /** L'opacité d'une branche vers un dossier, et vers un fichier. */
+  readonly folderLight: number;
+  readonly fileLight: number;
+  /** Les noms grandissent avec le zoom. */
+  readonly isFluid: boolean;
+}
+
 /** Le rayon d'un nœud, en pixels ; le centre est un nom entouré de vide. */
 export function quietSize(node: GraphNode, scale: number) {
   const { gap = 0 } = node;
@@ -60,17 +79,39 @@ export function quietSize(node: GraphNode, scale: number) {
   return clamp(room * 0.45, 0.7, 2.1);
 }
 
+export const QUIET: QuietStyle = {
+  sizeOf: quietSize,
+  pixelsOf: ({ kind, level }) =>
+    kind === "folder" && level === 1 ? 12 : kind === "folder" && level === 2 ? 11 : 10.5,
+  weightOf: ({ kind, level }) => (kind === "folder" && level === 1 ? 600 : 400),
+  lineOf: () => 12.5,
+  enters: 0.64,
+  settled: 1.04,
+  longest: 26,
+  least: 8,
+  folderLight: 0.5,
+  fileLight: 0.26,
+  isFluid: false,
+};
+
 /** La longueur de son nom, à peu près, pour cadrer le graphe entier : rien quand il n'a pas la place d'en montrer un. */
-export function quietLength(node: GraphNode, scale: number) {
-  if ((node.kind === "folder" && node.open) || roomOf(node, scale) < ENTERS) return 12;
+export function quietLength(node: GraphNode, scale: number, style = QUIET) {
+  if (
+    (node.kind === "folder" && node.open) ||
+    roomOf(node, scale) < style.enters * style.lineOf(node)
+  )
+    return 12;
   const extra = node.kind === "folder" ? 5 : 0;
-  return 20 + (Math.min(26, node.name.length) + extra) * 5.5;
+  return 20 + (Math.min(style.longest, node.name.length) + extra) * style.pixelsOf(node) * 0.524;
 }
 
 export interface QuietName {
   readonly index: number;
   readonly text: string;
   readonly font: string;
+  /** Agrandi d'autant. */
+  readonly grow: number;
+  readonly line: number;
   readonly alpha: number;
   readonly isStrong: boolean;
   /** Du nœud au début du nom, le long du rayon, et ce qu'il a tourné pour laisser lire ses voisins. */
@@ -87,10 +128,15 @@ export interface QuietName {
 const touches = (a: QuietName, b: QuietName) =>
   a.from < b.to &&
   a.to > b.from &&
-  Math.abs(turnTo(a.angle, b.angle)) * Math.max(a.from, b.from) < LINE_PX;
+  Math.abs(turnTo(a.angle, b.angle)) * Math.max(a.from, b.from) < Math.max(a.line, b.line);
 
 /** Les voisins du nœud `anchor` sur le même cercle, écartés autour de lui pour que chaque nom se lise. */
-function around(nodes: ReadonlyArray<GraphNode>, anchor: number, scale: number) {
+function around(
+  nodes: ReadonlyArray<GraphNode>,
+  anchor: number,
+  scale: number,
+  lineOf: QuietStyle["lineOf"],
+) {
   const center = nodes[anchor];
   if (!center || center.level === 0) return [];
   const isParent = center.kind === "folder" && center.open;
@@ -112,7 +158,7 @@ function around(nodes: ReadonlyArray<GraphNode>, anchor: number, scale: number) 
   const first = nodes[ring[middle]!];
   if (!first) return [];
   const radius = first.radius * scale;
-  const step = LINE_PX / (radius + 2 * GAP);
+  const step = lineOf(first) / (radius + 2 * GAP);
   const spots = [{ index: ring[middle]!, turn: 0, angle: first.angle, far: 0 }];
   for (const side of [1, -1] as const) {
     let last = 0;
@@ -143,7 +189,9 @@ export function placeQuietNames(
   camera: GraphCamera,
   size: Size,
   anchor: number,
+  style = QUIET,
 ) {
+  const { sizeOf, lineOf, enters, settled, longest } = style;
   const { centerX, centerY, scale } = screenOf(camera, size);
   const { fontFamily } = getComputedStyle(context.canvas);
   const names: QuietName[] = [];
@@ -153,30 +201,32 @@ export function placeQuietNames(
     { isStrong = false, alpha = 1, gap = 0, turn = 0, isAround = false } = {},
   ): QuietName => {
     const node = nodes[index]!;
-    const { level, kind } = node;
-    const isFolder = kind === "folder";
-    const weight = isStrong || (isFolder && level === 1) ? 600 : 400;
-    const pixels = isFolder && level === 1 ? 12 : isFolder && level === 2 ? 11 : 10.5;
-    const font = `${weight} ${pixels}px ${fontFamily}`;
+    const isFolder = node.kind === "folder";
+    const pixels = style.pixelsOf(node);
+    const grow = style.isFluid ? pixels / DRAWN_PX : 1;
+    const font = `${isStrong ? 600 : style.weightOf(node)} ${pixels / grow}px ${fontFamily}`;
+    const widthOf = (text: string) => textWidth(context, font, text) * grow;
     const count = isFolder && !node.open ? `  ${node.count.toLocaleString("en-US")}` : "";
     const own = node.radius * scale;
-    const clear = quietSize(node, scale) + GAP + gap;
+    const clear = sizeOf(node, scale) + GAP + gap;
     // Un dossier ouvert s'arrête avant le cercle de ses fichiers ; zoomer lui rend ce qu'il perd.
     const free = isFolder && node.open ? (node.gap ?? 0) * scale * REACHED - clear : Infinity;
     let name = isFolder ? folderLabel(node.name, 60) : node.name;
-    let wide = textWidth(context, font, name);
+    let wide = widthOf(name);
     if (wide > free && !isStrong) {
       name = withoutNumber(name);
-      wide = textWidth(context, font, name);
+      wide = widthOf(name);
     }
-    const fitting = wide <= free ? 26 : Math.floor((name.length * free) / wide) - 1;
-    const text = short(name, isStrong ? 60 : clamp(fitting, 8, 26)) + count;
-    const width = textWidth(context, font, text);
+    const fitting = wide <= free ? longest : Math.floor((name.length * free) / wide) - 1;
+    const text = short(name, isStrong ? 60 : clamp(fitting, style.least, longest)) + count;
+    const width = widthOf(text);
     const from = own + clear;
     return {
       index,
       text,
       font,
+      grow,
+      line: lineOf(node),
       alpha,
       isStrong,
       gap: clear,
@@ -193,7 +243,7 @@ export function placeQuietNames(
   };
 
   // La branche mise en avant, puis les voisins : ils passent devant les autres.
-  const spots = anchor === -1 ? [] : around(nodes, anchor, scale);
+  const spots = anchor === -1 ? [] : around(nodes, anchor, scale, lineOf);
   const isSpread = spots.some(({ turn }) => Math.abs(turn) > 0.002);
   const isHere = new Set(spots.map(({ index }) => index));
   for (const { index, turn, far } of spots)
@@ -219,12 +269,12 @@ export function placeQuietNames(
   const rest = nodes.flatMap((node, index) => {
     if (node.level === 0 || node.alpha === 0 || isHere.has(index) || has(index, TRAIL)) return [];
     if (!isDrawn(node, index) || index === target) return [];
-    const room = roomOf(node, scale);
+    const room = roomOf(node, scale) / lineOf(node);
     // Au troisième niveau, un dossier minuscule attend le zoom : par centaines, ils cacheraient les autres.
     const isLandmark =
       node.kind === "folder" &&
-      (node.level < LANDMARKS || (node.level === LANDMARKS && room > SETTLED));
-    const part = clamp((room - ENTERS) / (SETTLED - ENTERS), 0, 1);
+      (node.level < LANDMARKS || (node.level === LANDMARKS && room > settled));
+    const part = clamp((room - enters) / (settled - enters), 0, 1);
     if ((part === 0 && !isLandmark) || !isSeen(node)) return [];
     // Survoler efface ce qui n'est pas lié ; une sélection, plus doucement.
     const light = !isDim(node, index) ? 1 : anchor === -1 ? 0.45 : 0.16;
@@ -258,7 +308,7 @@ export function quietNameAt({ names }: QuietNames, x: number, y: number) {
   const on = names.filter(({ from, to }) => radius > from - 4 && radius < to + 6);
   const awayFrom = (name: QuietName) => Math.abs(turnTo(name.angle, angle)) * radius;
   const closest = on.toSorted((a, b) => awayFrom(a) - awayFrom(b))[0];
-  return closest && awayFrom(closest) < LINE_PX * 0.6 ? closest : null;
+  return closest && awayFrom(closest) < closest.line * 0.6 ? closest : null;
 }
 
 const numbers = new WeakMap<ReadonlyArray<GraphNode>, ReadonlyMap<GraphNode, number>>();
@@ -275,6 +325,7 @@ const numbersOf = (nodes: ReadonlyArray<GraphNode>) => {
 function findHidden(
   nodes: ReadonlyArray<GraphNode>,
   scale: number,
+  sizeOf: QuietStyle["sizeOf"],
   lone: (index: number) => boolean,
 ) {
   const [dots, branches] = [new Uint8Array(nodes.length), new Uint8Array(nodes.length)];
@@ -285,7 +336,7 @@ function findHidden(
   nodes.forEach((node, index) => {
     const { level, alpha, parent } = node;
     if (alpha === 0) return;
-    const isAlone = quietSize(node, scale) > 1.4 || lone(index);
+    const isAlone = sizeOf(node, scale) > 1.4 || lone(index);
     if (!isAlone && isSame(lastDot[level], node)) dots[index] = 1;
     else lastDot[level] = node;
     const before = lastBranch[level];
@@ -295,7 +346,7 @@ function findHidden(
   return { dots, branches };
 }
 
-/** `nodes` : ceux du dessin ou, pendant un mouvement, leurs copies en route. */
+/** `nodes` : ceux du dessin ou, pendant un mouvement, leurs copies en route. `drawUnder` : ce qui passe dessous. */
 export function drawQuiet(
   context: CanvasRenderingContext2D,
   colors: Colors,
@@ -307,16 +358,20 @@ export function drawQuiet(
   size: Size,
   day: number,
   isMoving: boolean,
+  style = QUIET,
+  drawUnder?: () => void,
 ) {
   const { focus, has, dim, isDim, isDrawn } = lit;
+  const { sizeOf } = style;
   const ratio = clearCanvas(context, size);
+  drawUnder?.();
   const screen = screenOf(camera, size);
   const { centerX, centerY, scale } = screen;
   const fileColor = createFileColor(colors, view.color, day);
   const { width, height } = size;
   const isDense = nodes.length > DENSE;
   const indexes = numbersOf(nodes);
-  const hub = nodes[0] ? quietSize(nodes[0], scale) : 0;
+  const hub = nodes[0] ? Math.max(sizeOf(nodes[0], scale), nodes[0].radius * scale) : 0;
   const at = (radius: number, angle: number): [number, number] => [
     centerX + Math.cos(angle) * radius,
     centerY + Math.sin(angle) * radius,
@@ -352,7 +407,8 @@ export function drawQuiet(
     );
   };
   const isNamed = new Set(names.filter(({ isAround }) => isAround).map(({ index }) => index));
-  const hidden = findHidden(nodes, scale, (index) => index === target || isNamed.has(index));
+  const isLone = (index: number) => index === target || isNamed.has(index);
+  const hidden = findHidden(nodes, scale, sizeOf, isLone);
   context.lineWidth = 0.8;
   context.strokeStyle = colors.muted;
   nodes.forEach((node, index) => {
@@ -361,7 +417,7 @@ export function drawQuiet(
     if (has(index, TRAIL) || isOut(node, parent)) return;
     // Des milliers de traits serrés feraient un disque plein.
     const crowd = node.kind === "folder" ? 1 : clamp(roomOf(node, scale) / 5, 0.3, 1);
-    const light = (node.kind === "folder" ? 0.5 : 0.26) * crowd;
+    const light = (node.kind === "folder" ? style.folderLight : style.fileLight) * crowd;
     const isOff = focus !== -1 && !has(index, WITHIN);
     // Un trait envoyé seul est bien plus rapide pour la carte graphique que dans un tracé de centaines de traits.
     context.globalAlpha = (isOff ? dim.branch * 0.9 : light) * alpha;
@@ -378,7 +434,7 @@ export function drawQuiet(
     context.stroke(path);
   }
 
-  drawEdges(context, colors, nodes, lit, screen, 0.28, (node) => quietSize(node, scale));
+  drawEdges(context, colors, nodes, lit, screen, 0.28, (node) => sizeOf(node, scale));
   drawCross(context, colors, nodes[target], screen, size);
 
   const rings: number[] = [];
@@ -389,7 +445,7 @@ export function drawQuiet(
     if (alpha === 0 || left < -20 || top < -20 || left > width + 20 || top > height + 20) return;
     if (node.level === 0 || !isDrawn(node, index)) return;
     const light = (isDim(node, index) ? (isNamed.has(index) ? 0.7 : dim.node) : 1) * alpha;
-    const radius = quietSize(node, scale);
+    const radius = sizeOf(node, scale);
     // Trop petit pour un rond, un dossier ouvert n'est plus qu'un point.
     const isRing = node.kind === "more" || (node.kind === "folder" && node.open && radius > 1.8);
     if (isRing) rings.push(index);
@@ -410,7 +466,7 @@ export function drawQuiet(
     const node = nodes[index]!;
     if (node.level === 0) continue;
     const [left, top] = [centerX + node.x * scale, centerY + node.y * scale];
-    const radius = quietSize(node, scale);
+    const radius = sizeOf(node, scale);
     const isOpen = node.kind === "more" || (node.kind === "folder" && node.open);
     context.globalAlpha = (isDim(node, index) ? dim.node : 1) * (node.alpha ?? 1);
     context.beginPath();
@@ -440,7 +496,7 @@ export function drawQuiet(
     const own = node.radius * scale;
     context.globalAlpha = 0.55 * alpha;
     context.beginPath();
-    context.moveTo(...at(own + quietSize(node, scale) + 1, node.angle));
+    context.moveTo(...at(own + sizeOf(node, scale) + 1, node.angle));
     context.lineTo(...at(own + gap - 3, node.angle + turn));
     context.stroke();
   }
@@ -454,6 +510,7 @@ export function drawQuiet(
       return {
         text: name.text,
         font: name.font,
+        grow: name.grow,
         color: isLoud ? colors.foreground : colors.muted,
         halo: colors.background,
         alpha: name.alpha * (node.alpha ?? 1),
@@ -462,7 +519,7 @@ export function drawQuiet(
       };
     }),
   );
-  if (nodes[0]) drawCenter(context, colors, nodes[0], scale);
+  if (nodes[0]) drawCenter(context, colors, nodes[0], scale, style);
   context.setTransform(ratio, 0, 0, ratio, 0, 0);
 }
 
@@ -471,11 +528,20 @@ function drawCenter(
   colors: Colors,
   node: GraphNode,
   scale: number,
+  { isFluid }: QuietStyle,
 ) {
   // Jusqu'au premier cercle, de chaque côté.
-  const longest = Math.max(6, Math.floor(((node.gap ?? 0) * scale) / 3));
+  const longest = Math.max(6, Math.floor(((node.gap ?? 0) * scale) / (isFluid ? 4.5 : 3)));
   const isLong = node.name.length > longest;
-  const name = short(isLong ? withoutNumber(node.name) : node.name, longest);
+  const name = isLong ? withoutNumber(node.name) : node.name;
+  // Près du centre, la roue le coupe en deux lignes plutôt que de couvrir ses premiers points.
+  const middle = name.length / 2;
+  const gaps = [...name.matchAll(/ /g)].map(({ index }) => index);
+  const cut = gaps.toSorted((a, b) => Math.abs(a - middle) - Math.abs(b - middle))[0];
+  const lines =
+    isFluid && name.length > longest && cut !== undefined
+      ? [name.slice(0, cut), name.slice(cut + 1)]
+      : [name];
   context.globalAlpha = node.alpha ?? 1;
   context.textAlign = "center";
   context.textBaseline = "middle";
@@ -483,8 +549,11 @@ function drawCenter(
   context.strokeStyle = colors.background;
   context.lineWidth = 4;
   context.lineJoin = "round";
-  context.strokeText(name, 0, 0);
   context.fillStyle = colors.foreground;
-  context.fillText(name, 0, 0);
+  lines.forEach((line, index) => {
+    const top = (index - (lines.length - 1) / 2) * 15;
+    context.strokeText(short(line, longest), 0, top);
+    context.fillText(short(line, longest), 0, top);
+  });
   context.textAlign = "start";
 }

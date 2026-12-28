@@ -40,12 +40,13 @@ export function fitReach(reach: number, { width, height }: Size, names = 20): Gr
 const wholeAt = (scale: number) => ({ x: 0, y: ISLAND / 2 / scale, scale });
 /**
  * Cadre tout un arbre radial : chaque nœud, avec la place de son nom, tient dans sa direction. `nameOf` : la longueur
- * de ce nom en pixels, si l'arbre était à ce zoom.
+ * de ce nom en pixels, si l'arbre était à ce zoom. `most` : le plus gros zoom pour tout voir.
  */
 export function fitRound(
   nodes: ReadonlyArray<GraphNode>,
   { width, height }: Size,
   nameOf: (node: GraphNode, scale: number) => number,
+  most = LARGEST_WHOLE,
 ): GraphCamera {
   const [beside, above] = [width / 2 - 14, (height - ISLAND) / 2 - 10];
   const freeOf = ({ angle }: GraphNode) =>
@@ -55,7 +56,7 @@ export function fitRound(
       if (node.level === 0) return scale;
       const free = freeOf(node);
       return Math.min(scale, Math.max(free - lengthOf(node), free * 0.4) / node.radius);
-    }, LARGEST_WHOLE);
+    }, most);
   const bare = largest(() => 12);
   return wholeAt(largest((node) => nameOf(node, bare)));
 }

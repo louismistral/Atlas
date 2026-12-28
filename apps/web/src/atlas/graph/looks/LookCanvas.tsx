@@ -11,6 +11,7 @@ import { placeLinkCircle } from "./linkCircle";
 import type { PlaceLook } from "./look";
 import {
   type FlatLookId,
+  type FolderLookId,
   GRAPH_LOOKS,
   type GraphLookId,
   isSpaceLook,
@@ -42,7 +43,7 @@ const SPACE: Record<Exclude<SpaceLookId, "nerves">, PlaceSpace> = {
 export default function LookCanvas({
   id,
   ...props
-}: { readonly id: GraphLookId } & Omit<
+}: { readonly id: Exclude<GraphLookId, FolderLookId> } & Omit<
   ComponentProps<typeof GraphCanvas>,
   "nodes" | "edges" | "look"
 >) {

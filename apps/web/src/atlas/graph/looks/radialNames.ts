@@ -6,6 +6,8 @@ import { at, type LookFrame, screenOf } from "./look";
 export interface RadialName {
   readonly text: string;
   readonly font: string;
+  /** Agrandi d'autant : une police par taille coûterait une image de plus par nom. */
+  readonly grow?: number;
   readonly color: string;
   readonly alpha: number;
   readonly radius: number;
@@ -52,15 +54,16 @@ export function drawRadialNames(
 ) {
   const isOnScreen = screenOf(context);
   const shown = names.flatMap((name) => {
-    const { text, font, radius, angle, outward = true } = name;
+    const { text, font, grow = 1, radius, angle, outward = true } = name;
     const width = textWidth(context, font, text);
     const [x, y] = at(radius, angle);
-    const [endX, endY] = at(outward ? radius + width : radius - width, angle);
+    const [endX, endY] = at(radius + (outward ? width : -width) * grow, angle);
+    const line = LINE * grow;
     const isSeen = isOnScreen(
-      Math.min(x, endX) - LINE,
-      Math.min(y, endY) - LINE,
-      Math.max(x, endX) + LINE,
-      Math.max(y, endY) + LINE,
+      Math.min(x, endX) - line,
+      Math.min(y, endY) - line,
+      Math.max(x, endX) + line,
+      Math.max(y, endY) + line,
     );
     const isFlipped = Math.cos(angle) < 0;
     const turn = isFlipped ? angle + Math.PI : angle;
@@ -74,6 +77,7 @@ export function drawRadialNames(
     context.globalAlpha = name.alpha;
     context.translate(x, y);
     context.rotate(turn);
+    if (name.grow !== undefined) context.scale(name.grow, name.grow);
     const spot = sheet?.spots.get(keyOf(name));
     if (sheet && spot) {
       const [left, top, wide] = spot;

@@ -5,6 +5,24 @@ import type { GraphFolder, GraphScan } from "@t3tools/contracts/atlas";
 import { expect, it, vi } from "vite-plus/test";
 import { wordsHast } from "../../markdown/wordsHast";
 import { fitCamera, fitRound, type GraphCamera, keepInPlace, zoomCamera } from "./camera";
+import {
+  carryDial,
+  circlesOf,
+  type Dial,
+  type DialView,
+  dragDial,
+  frameDial,
+  holdDial,
+  isInHub,
+  mostScale,
+  placeDial,
+  projectDial,
+  spotAt,
+  turnDial,
+  wholeDial,
+  wrap,
+  zoomDial,
+} from "./dial";
 import { sortFolder } from "./families";
 import {
   buildGraph,
@@ -14,6 +32,7 @@ import {
   filterCounts,
   folderTitle,
   folderToShow,
+  firstRing,
   fullPath,
   type GraphFilters,
   parentFolder,
@@ -99,6 +118,12 @@ const kinds = (path: string, ...files: string[]) =>
   sortFolder(["x", [], files], path)[2].map(({ family, division }) =>
     division === null ? family : `${family}/${division}`,
   );
+
+it("By folder V1 : le même écart entre tous les cercles", () => {
+  const nodes = buildGraph(TREE, view(), undefined, firstRing);
+  const gap = nodes.find(({ level }) => level === 1)!.radius;
+  for (const { level, radius } of nodes) expect(radius).toBeCloseTo(level * gap, 6);
+});
 
 it("range par famille selon l'extension, et selon le nom quand elle ne dit rien", () => {
   expect(kinds("C:/x", "a.PDF", "a.3dm", "a.png", "a.ps1", "a.log", "Makefile")).toEqual([
@@ -459,9 +484,12 @@ it("mode Links : tous les markdown, orphelins compris, et seulement les autres f
   );
   expect(both.edges).toContain("CLAUDE.md <> a/TASKS.md");
   expect(both.edges).toContain("CLAUDE.md > script.py");
-  const notes = drawn({ notion: false });
+  const notes = drawn({ notion: [] });
   expect(notes.names).not.toContain("script.py");
   expect(notes.names).not.toContain("Page");
+  // Les pages et les bases de données de Notion se filtrent à part.
+  expect(drawn({ notion: ["pages"] }).names).toContain("Page");
+  expect(drawn({ notion: ["databases"] }).names).not.toContain("Page");
   // Sans les `CLAUDE.md`, le premier markdown du dossier prend le centre.
   expect(drawn({ hiddenDivisions: ["instructions"] }).main).toBe("zebra.md");
   // Un fichier regardé que rien ne montrerait s'ajoute, avec ses liens ; les autres ne changent rien.
@@ -476,7 +504,7 @@ it("mode Links : tous les markdown, orphelins compris, et seulement les autres f
   expect(missing("b/script.py")).toBe("b/script.py");
   expect(drawn({}, "b/script.py").edges).toContain("CLAUDE.md > script.py");
   // Du code seul : les notes qui le citent sont cachées, il reste.
-  expect(drawn({ families: ["code"], notion: false }).names).toEqual(["script.py"]);
+  expect(drawn({ families: ["code"], notion: [] }).names).toEqual(["script.py"]);
   const { edges, main } = linkGraph(LINKED, view());
   expect(edges.flatMap((edge) => linkSide(edge, main) ?? [])).toMatchObject([
     { link: true, backlink: true },
@@ -666,6 +694,12 @@ it("les réglages, les bulles et le cadrage sont au graphe, pas au dossier", () 
   expect(expandedInside("C:\\x", state("a").expanded)).toEqual(["sub"]);
   expect(expandedInside("C:\\x\\sub", state("a").expanded)).toEqual([""]);
   expect(expandedInside("C:\\y", state("a").expanded)).toEqual([]);
+  // Avant la version 10, Notion était montré ou non, et la roue n'avait pas de réglages.
+  const { migrate } = useGraphStore.persist.getOptions();
+  const filtersFrom = (filters: object) =>
+    (migrate!({ filters }, 9) as { filters: GraphFilters }).filters;
+  expect(filtersFrom({ notion: true })).toMatchObject({ notion: ["pages", "databases"], gap: 190 });
+  expect(filtersFrom({ notion: false, depth: 2 })).toMatchObject({ notion: [], depth: 2 });
 });
 
 /** Un gros dossier entre deux petits ; chaque lettre fait 6 pixels. */
@@ -701,6 +735,142 @@ it("le graphe entier tient toujours dans le panneau, noms compris", () => {
       expect(Math.abs(top - y * scale)).toBeLessThanOrEqual(size.height / 2);
     }
   }
+});
+
+const WHEEL = placeDial(
+  buildGraph(
+    sortFolder(
+      [
+        "Projet",
+        Array.from({ length: 8 }, (_, at): GraphFolder => [
+          `dossier ${at}`,
+          [["dedans", [], names(12 + at * 9, ".md")]],
+          names(4, ".md"),
+        ]),
+        ["CLAUDE.md"],
+      ],
+      "C:/Projet",
+    ),
+    view({ depth: 9, bundle: 9999 }),
+  ),
+  0.75,
+);
+const PANEL = { width: 1200, height: 800 };
+const WHOLE = wholeDial(WHEEL, PANEL, 190, quietLength);
+/** Tourne la molette, un cran après l'autre, jusqu'à ce zoom. */
+const zoomTo = (from: DialView, times: number, at: { x: number; y: number }) => {
+  let next = from;
+  const steps = 60;
+  const step = ((WHOLE.scale * times) / from.scale) ** (1 / steps);
+  for (let index = 0; index < steps; index += 1)
+    next = zoomDial(WHEEL, next, WHOLE, next.scale * step, at);
+  return next;
+};
+/** Un point de l'écran, depuis son milieu, à cet angle et cette distance du centre de la roue. */
+const pointAt = (degrees: number, radius: number) => {
+  const angle = (degrees * Math.PI) / 180;
+  return { x: Math.cos(angle) * radius - WHOLE.x, y: Math.sin(angle) * radius - WHOLE.y };
+};
+
+it("la roue : zoomer garde sous le curseur ce qu'on vise, et le met à plat du côté où il était", () => {
+  for (let degrees = 5; degrees < 360; degrees += 14) {
+    const at = pointAt(degrees, 230);
+    const before = spotAt(WHEEL, WHOLE, at);
+    const close = zoomTo(WHOLE, 40, at);
+    const after = spotAt(WHEEL, close, at);
+    expect(after.level).toBeCloseTo(before.level, 6);
+    expect(wrap(after.angle - before.angle)).toBeCloseTo(0, 6);
+    // À gauche, il reste à gauche : jamais de demi-tour.
+    expect(Math.sign(Math.cos(after.side))).toBe(Math.sign(Math.cos(before.side)));
+    expect(Math.abs(Math.sin(after.side))).toBeLessThan(0.02);
+    // Les cercles, eux, s'arrêtent à l'écart choisi.
+    const { radiusAt } = circlesOf(WHEEL, close);
+    expect(radiusAt(2) - radiusAt(1)).toBeCloseTo(190, 6);
+    // Le plus fort zoom que donne la molette suffit pour finir à plat.
+    const most = zoomTo(WHOLE, mostScale(WHEEL, WHOLE, WHOLE, at, PANEL) / WHOLE.scale, at);
+    expect(Math.abs(Math.sin(spotAt(WHEEL, most, at).side))).toBeLessThan(0.02);
+    // S'éloigner remet midi en haut, et les cercles à leur place.
+    const back = zoomTo(close, 1, at);
+    expect(back.turn).toBeCloseTo(0, 6);
+    expect(circlesOf(WHEEL, back).hole).toBeCloseTo(0, 6);
+  }
+});
+
+it("la roue : dans le premier cercle, zoomer mène à ses dossiers et glisser la tourne", () => {
+  for (const degrees of [20, 130, 200, 300]) {
+    const at = pointAt(degrees, 14);
+    expect(isInHub(WHEEL, WHOLE, at)).toBe(true);
+    const close = zoomTo(WHOLE, 30, at);
+    // Le premier cercle reste où il était, au lieu de s'en aller et de laisser un grand vide.
+    const { radiusAt } = circlesOf(WHEEL, close);
+    const away = Math.hypot(at.x + close.x, at.y + close.y);
+    expect(Math.abs(radiusAt(1) - away)).toBeLessThan(radiusAt(1));
+    expect(Math.abs(radiusAt(1) - away)).toBeLessThan(200);
+    expect(Math.abs(Math.sin(spotAt(WHEEL, close, at).side))).toBeLessThan(0.1);
+  }
+  // Un quart de tour autour du centre tourne la roue d'un quart de tour, sans la déplacer.
+  let turned = WHOLE;
+  for (let degrees = 0; degrees < 90; degrees += 1)
+    turned = turnDial(turned, pointAt(degrees, 50), pointAt(degrees + 1, 50));
+  expect(turned.turn).toBeCloseTo(Math.PI / 2, 2);
+  expect([turned.x, turned.y]).toEqual([WHOLE.x, WHOLE.y]);
+});
+
+it("la roue : glisser tient ce qu'on a pris, et le garde à plat du même côté sur tout le tour", () => {
+  for (const degrees of [30, 200]) {
+    let camera = zoomTo(WHOLE, 40, pointAt(degrees, 230));
+    const side = Math.sign(Math.cos(spotAt(WHEEL, camera, { x: 0, y: 0 }).side));
+    let last = spotAt(WHEEL, camera, { x: 0, y: 0 }).angle;
+    let travelled = 0;
+    for (let step = 0; step < 4000; step += 1) {
+      const [from, to] = [
+        { x: 40, y: 200 - (step % 40) * 10 },
+        { x: 40, y: 190 - (step % 40) * 10 },
+      ];
+      const held = spotAt(WHEEL, camera, from).angle;
+      camera = dragDial(camera, WHOLE, from, to, PANEL);
+      const spot = spotAt(WHEEL, camera, to);
+      expect(wrap(spot.angle - held)).toBeCloseTo(0, 6);
+      const middle = spotAt(WHEEL, camera, { x: 0, y: 0 });
+      expect(Math.sign(Math.cos(middle.side))).toBe(side);
+      if (step > 100) expect(Math.abs(Math.sin(middle.side))).toBeLessThan(0.1);
+      travelled += wrap(middle.angle - last);
+      last = middle.angle;
+    }
+    // Plus d'un demi-tour de roue a défilé.
+    expect(Math.abs(travelled)).toBeGreaterThan(Math.PI);
+  }
+});
+
+it("la roue : un clic cadre un dossier, et ce qu'on regarde garde sa place quand l'arbre change", () => {
+  const folder = WHEEL.nodes.findIndex(({ path }) => path === "dossier 6/dedans");
+  const framed = frameDial(WHEEL, WHOLE, WHOLE, folder, PANEL, () => 14)!;
+  const files = WHEEL.nodes.filter(({ parent }) => parent === WHEEL.nodes[folder]);
+  const radius = circlesOf(WHEEL, framed.view).radiusAt(3);
+  expect(Math.sin(framed.angle + framed.view.turn)).toBeCloseTo(0, 6);
+  expect(files[0]!.span! * radius).toBeGreaterThan(13.9);
+  const shownAt = (dial: Dial, camera: DialView, path: string) => {
+    const node = projectDial(dial, camera, PANEL).find((entry) => entry.path === path)!;
+    return [node.x - camera.x, node.y - camera.y] as const;
+  };
+  // Trop de fichiers pour l'écran : il commence au premier.
+  const [left, top] = shownAt(WHEEL, framed.view, files[0]!.path);
+  expect(Math.abs(left)).toBeLessThan(PANEL.width / 2);
+  expect(Math.abs(top)).toBeLessThan(PANEL.height / 2);
+  // Le centre, lui, ramène à la roue entière.
+  expect(frameDial(WHEEL, framed.view, WHOLE, 0, PANEL, () => 14)).toBeNull();
+
+  const held = holdDial(WHEEL, framed.view, "C:/Projet", files[5]!);
+  const equal = placeDial(WHEEL.nodes, 1);
+  const before = shownAt(WHEEL, held, files[5]!.path);
+  const after = shownAt(equal, carryDial(equal, held, 190), files[5]!.path);
+  expect(after[0]).toBeCloseTo(before[0], 6);
+  expect(after[1]).toBeCloseTo(before[1], 6);
+  // Écarter les cercles garde ce qui est au milieu.
+  const wider = carryDial(WHEEL, held, 300);
+  const [was, is] = [held, wider].map((camera) => spotAt(WHEEL, camera, { x: 0, y: 0 }));
+  expect(is!.level).toBeCloseTo(was!.level, 6);
+  expect(wrap(is!.angle - was!.angle)).toBeCloseTo(0, 6);
 });
 
 it("survoler un fichier nomme ses voisins sans qu'ils se touchent, et chaque nom se vise", () => {

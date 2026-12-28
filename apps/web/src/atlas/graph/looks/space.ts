@@ -2,7 +2,7 @@
 // dessine et s'occupe des gestes ; chaque style ne fait que les placer. Le haut est vers y, l'avant vers z.
 import type { SortedFolder } from "../families";
 import { type FileFilters, type GraphNode, isShown } from "../graph";
-import type { GraphData } from "../links";
+import type { GraphData, LinkFilters } from "../links";
 import type { GraphEdge } from "../simulation";
 import { fileNode, folderLabel } from "./look";
 
@@ -76,10 +76,7 @@ export interface SpaceLook {
   readonly settle?: (until: number) => ReadonlyArray<number> | null;
 }
 
-export type PlaceSpace = (
-  data: GraphData,
-  view: FileFilters & { readonly notion: boolean },
-) => SpaceLook;
+export type PlaceSpace = (data: GraphData, view: LinkFilters) => SpaceLook;
 
 /** Les couleurs d'un trait, dans l'ordre où le dessin les reçoit. `age` : celle de sa naissance, `ink` par type. */
 export const TONES = { ink: 0, muted: 1, link: 2, accent: 3, age: 4 } as const;

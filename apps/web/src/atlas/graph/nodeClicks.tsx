@@ -4,6 +4,7 @@ import { graphOpensOutside } from "@t3tools/contracts/atlas";
 import { type MouseEvent, useRef } from "react";
 
 import { contextMenuSourceOf } from "../../contextMenuSource";
+import { cn } from "../../lib/utils";
 import { readLocalApi } from "../../localApi";
 import type { GraphFilters, GraphNode } from "./graph";
 import { expandGraphFolder, type GraphPane } from "./graphStore";
@@ -91,11 +92,18 @@ export function NodeHint(props: {
   readonly node: GraphNode;
   readonly sides: ReadonlyArray<NonNullable<ReturnType<typeof linkSide>>>;
   readonly direction: GraphFilters["direction"];
+  /** La petite carte de la roue est déjà dans ce coin. */
+  readonly isBesideMap?: boolean;
 }) {
-  const { node, sides, direction } = props;
+  const { node, sides, direction, isBesideMap } = props;
   const count = (side: "link" | "backlink") => sides.filter((entry) => entry[side]).length;
   return (
-    <div className="pointer-events-none absolute bottom-15 left-2 flex max-w-[calc(100%-1rem)] @5xl:bottom-2 @5xl:max-w-[calc(50%-12rem)] rounded-md border border-border/60 bg-popover px-2 py-1 text-xs text-popover-foreground">
+    <div
+      className={cn(
+        "pointer-events-none absolute bottom-15 left-2 flex max-w-[calc(100%-1rem)] @5xl:bottom-2 @5xl:max-w-[calc(50%-12rem)] rounded-md border border-border/60 bg-popover px-2 py-1 text-xs text-popover-foreground",
+        isBesideMap && "left-25 max-w-[calc(100%-7rem)] @5xl:max-w-[calc(50%-18rem)]",
+      )}
+    >
       <span className="truncate">{(node.kind === "notion" ? "" : node.path) || node.name}</span>
       <span className="shrink-0 whitespace-pre text-muted-foreground">
         {node.kind === "folder" || node.kind === "more"

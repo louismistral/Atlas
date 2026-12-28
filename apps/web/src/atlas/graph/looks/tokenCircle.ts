@@ -32,7 +32,7 @@ const LEAST_NAMED = 700;
 const LIGHT = 900;
 
 export const placeTokenCircle: PlaceLook = (data, view) => {
-  const loose = linkGraph(data, { ...view, notion: false }).nodes.filter(({ path }) =>
+  const loose = linkGraph(data, { ...view, notion: [] }).nodes.filter(({ path }) =>
     graphIsMarkdown(path),
   );
   const tokensOf = ({ tokens = 0 }: GraphNode) => tokens;
