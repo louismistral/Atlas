@@ -1989,9 +1989,9 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         >
           {/* `contents` keeps one-line rows a single flex row. */}
           <div className={multiline ? "flex h-6 min-w-0 items-center gap-2.5" : "contents"}>
-            {/* [Atlas] A16 : l'icône du provider ouvre la ligne */}
+            {/* [Atlas] A16 : l'icône du provider ouvre la ligne ; largeur libre pour l'étiquette du compte (« CP ») */}
             {props.atlasRow ? (
-              <span data-atlas="A16" aria-hidden className="flex w-4 shrink-0 items-center">
+              <span data-atlas="A16" aria-hidden className="flex min-w-4 shrink-0 items-center">
                 <SidebarProviderStack
                   thread={thread}
                   providerEntryByInstanceId={props.providerEntryByInstanceId}
