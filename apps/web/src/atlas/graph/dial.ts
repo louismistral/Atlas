@@ -209,7 +209,7 @@ export function zoomDial(
   scale: number,
   point: Point,
 ): DialView {
-  // Autour du centre il n'y a rien à lire : on zoome sur le premier cercle, dans cette direction.
+  // Autour du centre il n'y a rien à lire : on zoome sur le premier cercle, dans cette direction, sans tourner.
   const first = circlesOf(dial, view).radiusAt(1);
   const [x, y] = [point.x + view.x, point.y + view.y];
   const away = Math.hypot(x, y);
@@ -223,7 +223,7 @@ export function zoomDial(
   if (scale < view.scale) {
     // S'éloigner ramène midi en haut.
     if (before > 0) turn = (wrap(turn) * after) / before;
-  } else {
+  } else if (away >= first) {
     const due = before < 1 ? (after - before) / (1 - before) : 0;
     const more = before * (1 - (view.scale / scale) ** 1.5);
     turn += toFlat(next.side) * Math.max(due, more);

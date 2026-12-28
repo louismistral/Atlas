@@ -796,7 +796,7 @@ it("la roue : zoomer garde sous le curseur ce qu'on vise, et le met à plat du c
   }
 });
 
-it("la roue : dans le premier cercle, zoomer mène à ses dossiers et glisser la tourne", () => {
+it("la roue : dans le premier cercle, zoomer mène à ses dossiers sans tourner, et glisser la tourne", () => {
   for (const degrees of [20, 130, 200, 300]) {
     const at = pointAt(degrees, 14);
     expect(isInHub(WHEEL, WHOLE, at)).toBe(true);
@@ -806,7 +806,8 @@ it("la roue : dans le premier cercle, zoomer mène à ses dossiers et glisser la
     const away = Math.hypot(at.x + close.x, at.y + close.y);
     expect(Math.abs(radiusAt(1) - away)).toBeLessThan(radiusAt(1));
     expect(Math.abs(radiusAt(1) - away)).toBeLessThan(200);
-    expect(Math.abs(Math.sin(spotAt(WHEEL, close, at).side))).toBeLessThan(0.1);
+    expect(close.turn).toBe(0);
+    expect(isInHub(WHEEL, close, at)).toBe(true);
   }
   // Un quart de tour autour du centre tourne la roue d'un quart de tour, sans la déplacer.
   let turned = WHOLE;
