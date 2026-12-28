@@ -80,9 +80,7 @@ function RoundButton(props: {
             className={cn(
               "inline-flex size-5 items-center justify-center rounded-full [-webkit-app-region:no-drag] disabled:opacity-40",
               props.active
-                ? props.mode === "batman"
-                  ? "bg-foreground text-background"
-                  : "bg-accent text-foreground"
+                ? "bg-foreground text-background"
                 : "text-muted-foreground/60 enabled:hover:text-foreground",
             )}
           />
@@ -139,7 +137,8 @@ export function withAtlasProjectModes(
     if (projectKey === undefined) return row;
     return (
       <div key={row.key} className="flex min-w-0 items-center">
-        {row}
+        {/* La ligne de T3 peut être un bloc à largeur de contenu (projets avec action) : elle prend toute la place restante. */}
+        <div className="min-w-0 flex-1">{row}</div>
         <ProjectModeToggles projectKey={projectKey} />
       </div>
     );
