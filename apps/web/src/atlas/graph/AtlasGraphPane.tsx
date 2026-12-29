@@ -12,7 +12,7 @@ import { type ScopedThreadRef } from "@t3tools/contracts/environment";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import { useNavigate } from "@tanstack/react-router";
 import * as Atom from "effect/reactivity/Atom";
-import { ArrowLeftIcon, ArrowRightIcon, WaypointsIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon, PlusIcon, WaypointsIcon } from "lucide-react";
 import {
   type CSSProperties,
   lazy,
@@ -83,6 +83,7 @@ import {
   type GraphPane,
   loadGraph,
   moveInGraphTrail,
+  newGraphTab,
   openGraphFile,
   openInGraphPanel,
   updateGraphView,
@@ -161,10 +162,13 @@ export default function AtlasGraphPane(
   );
   const onKeyDown = useEffectEvent((event: KeyboardEvent) => {
     if (event.defaultPrevented || event.repeat || !hasFiles) return;
-    const command = resolveShortcutCommand(event, keybindings, { context: shortcutContext() });
-    if (command !== "rightPanel.toggle") return;
+    const command = resolveShortcutCommand(event, keybindings, {
+      context: { ...shortcutContext(), rightPanelOpen: shown !== null },
+    });
+    if (command !== "rightPanel.toggle" && command !== "rightPanel.new") return;
     event.preventDefault();
-    togglePanel();
+    if (command === "rightPanel.new") newGraphTab(panelRef, { id, folder }, top);
+    else togglePanel();
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- écoute le raccourci du panneau latéral, comme une session quand elle a le focus
   useEffect(() => {
@@ -214,7 +218,8 @@ export default function AtlasGraphPane(
                 data-workspace-titlebar-controls
               >
                 <AtlasPaneButtons />
-                {shown === null ? panelToggle : null}
+                {/* À plusieurs zones, la barre du haut a les boutons de la zone active, comme pour une session. */}
+                {single && shown !== null ? null : panelToggle}
               </div>
             </WorkspacePageHeader>
           </InTopBar>
@@ -248,7 +253,7 @@ export default function AtlasGraphPane(
           panelRef={panelRef}
           surfaces={panel.surfaces}
           shown={shown}
-          panelToggle={panelToggle}
+          panelToggle={single ? panelToggle : null}
           mutationId={mutationId}
           // Passé en texte, l'éditeur de T3 lit aussi les images par leur dossier, sans demander de session.
           composerTarget={DraftId.make(
@@ -479,6 +484,9 @@ function GraphFiles(props: {
   useEffect(() => {
     if (path !== null) visitInGraphPanel(panelRef, fullPath(root, path));
   }, [panelRef, root, path]);
+  const newTabShortcut = shortcutLabelForCommand(keybindings, "rightPanel.new", {
+    context: { rightPanelOpen: true, terminalFocus: false },
+  });
   const steps = [
     { step: -1, label: "Back", Icon: ArrowLeftIcon },
     { step: 1, label: "Forward", Icon: ArrowRightIcon },
@@ -507,6 +515,23 @@ function GraphFiles(props: {
           </span>
           {props.panelToggle}
         </>
+      }
+      afterTabs={
+        <SharedTooltipTrigger
+          render={
+            <Button
+              aria-label="New tab"
+              className="shrink-0"
+              size="icon-xs"
+              variant="ghost-muted"
+              onClick={() => newGraphTab(panelRef, pane, root)}
+            />
+          }
+          label={newTabShortcut ? `New tab (${newTabShortcut})` : "New tab"}
+          side="bottom"
+        >
+          <PlusIcon className="size-3.5" />
+        </SharedTooltipTrigger>
       }
       surfaces={surfaces}
       environmentId={environmentId}

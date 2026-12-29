@@ -145,6 +145,8 @@ export interface RightPanelTabsProps {
   defaultWidth?: number;
   inlineSize?: PreviewPanelInlineSize;
   layoutControls?: ReactNode;
+  /** [Atlas] A35 : après les onglets, à la place du menu « + » quand rien de ce qu'il propose n'est disponible. */
+  afterTabs?: ReactNode;
   selectionScope?: string | null;
   surfaces: readonly RightPanelSurface[];
   environmentId: EnvironmentId | null;
@@ -1920,6 +1922,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                   </MenuPopup>
                 </Menu>
               ) : null}
+              {/* [Atlas] A35 : le « + » du graphe */}
+              {props.afterTabs}
             </div>
           </ScrollArea>
           {tabScrollState.hasOverflow ? (

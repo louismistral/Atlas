@@ -45,12 +45,17 @@ import {
 import {
   expandedInside,
   expandGraphFolder,
+  graphPanelRef,
+  newGraphTab,
+  openInGraphPanel,
   setGraphCamera,
   setGraphFilters,
   updateGraphView,
   useGraphCameras,
   useGraphStore,
 } from "./graphStore";
+import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { folderEdges, followLinks, linkGraph, linkSide, missingFile, readScan } from "./links";
 import { type GraphScene, moveScene, sceneOf } from "./motion";
 import { noteLinkTarget, splitNoteLinks } from "./noteLinks";
@@ -545,6 +550,24 @@ it("revient en arrière et avance comme un navigateur", () => {
   const back = { ...seen, at: 0 };
   expect(visit(back, "a")).toBe(back);
   expect(visit(back, "d")).toEqual({ paths: ["a", "d"], at: 1 });
+});
+
+it("le « + » du panneau : le fichier cliqué ensuite a son onglet, et le suivant le remplace", () => {
+  const pane = { id: "tabs", folder: "C:/x" };
+  const ref = graphPanelRef(EnvironmentId.make("e"), pane.id, pane.folder);
+  const panel = () => selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, ref);
+  const tabs = () => panel().surfaces.map(({ id }) => id);
+  openInGraphPanel(ref, pane, "C:/x/a.md");
+  openInGraphPanel(ref, pane, "C:/x/b.md");
+  expect(tabs()).toEqual(["file:b.md"]);
+  newGraphTab(ref, pane, pane.folder);
+  expect(tabs()).toEqual(["file:b.md", "files"]);
+  // Rien n'est sélectionné en attendant le clic.
+  expect(useGraphStore.getState().views[pane.id]!.cleared).toBe(panel());
+  openInGraphPanel(ref, pane, "C:/x/c.md");
+  expect(tabs()).toEqual(["file:b.md", "file:c.md"]);
+  openInGraphPanel(ref, pane, "C:/x/d.md");
+  expect(tabs()).toEqual(["file:b.md", "file:d.md"]);
 });
 
 it("mode Folders : un lien vers un fichier d'un dossier fermé mène à ce dossier, une seule fois", () => {
@@ -1154,6 +1177,7 @@ it("le graphe est branché", () => {
   expect(read("../../components/ChatMarkdown.tsx")).toContain("MarkdownFileLinkWithGraph as ");
   expect(read("../../components/ChatMarkdown.tsx")).toContain("<NoteLink ");
   expect(read("../../components/ThreadRouteView.tsx")).toContain("routeGraph={");
+  expect(read("../../components/RightPanelTabs.tsx")).toContain("{props.afterTabs}");
   expect(read("../../components/files/FilePreviewPanel.tsx")).toContain("<FileTokens");
   expect(read("../../routes/_chat.tsx")).toContain("useShownGraph(modalOpen)");
   expect(read("../../../../server/src/server.ts")).toContain("AtlasGraphRoute.layer");

@@ -304,8 +304,8 @@ export function AtlasPanes(props: {
         <div
           ref={setTopBar}
           data-atlas-topbar
-          // oxlint-disable-next-line shadcn/no-arbitrary-values -- la largeur des boutons fixes de la fenêtre, après les boutons natifs
-          className="drag-region h-[var(--workspace-topbar-height)] shrink-0 border-b border-border/60 has-[header>.absolute[data-workspace-titlebar-controls]]:pr-[calc(var(--workspace-controls-right)+6.5rem)]"
+          // oxlint-disable-next-line shadcn/no-arbitrary-values -- la largeur des boutons fixes de la fenêtre, après les boutons natifs : les deux groupes se suivent
+          className="drag-region h-[var(--workspace-topbar-height)] shrink-0 border-b border-border/60 bg-background has-[header>.absolute[data-workspace-titlebar-controls]]:pr-[calc(var(--workspace-controls-right)+85px)]"
         />
       )}
       <TopBarContext value={single ? undefined : topBar}>

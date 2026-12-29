@@ -10,7 +10,7 @@ import { createJSONStorage, persist } from "zustand/middleware";
 
 import { type DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { resolveStorage } from "../../lib/storage";
-import { useRightPanelStore } from "../../rightPanelStore";
+import { selectThreadRightPanelState, useRightPanelStore } from "../../rightPanelStore";
 import { useProject, useQuietThreadShell } from "../../state/entities";
 import { usePrimaryEnvironmentId } from "../../state/environments";
 import { atlasRequest } from "../request";
@@ -172,6 +172,18 @@ export function openInGraphPanel(
   const shown = pathInside(top, path) ?? path;
   useRightPanelStore.getState().openFile(panelRef, shown || ".", line, "preview");
   updateGraphView(pane, { cleared: null });
+}
+
+/** Un nouvel onglet, sur le contenu du plus haut dossier : le prochain fichier cliqué y prend place, les autres restent. */
+export function newGraphTab(panelRef: ScopedThreadRef, pane: GraphPane, top: string) {
+  const panel = () =>
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, panelRef);
+  for (const surface of panel().surfaces)
+    if (surface.kind === "file")
+      useRightPanelStore.getState().keepFile(panelRef, surface.relativePath);
+  openInGraphPanel(panelRef, pane, top);
+  // Rien n'est sélectionné dans le graphe : il attend le clic.
+  updateGraphView(pane, { cleared: panel() });
 }
 
 export const useGraphTrail = ({ threadId }: ScopedThreadRef) =>

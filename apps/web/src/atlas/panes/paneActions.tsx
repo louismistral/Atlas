@@ -35,11 +35,13 @@ export function InTopBar({ children }: { readonly children: ReactNode }) {
 /** L'en-tête de la session ; son titre laisse la place de nos boutons, quatre avec le globe, que T3 ne compte pas. */
 export function AtlasTopBarHeader(props: ComponentProps<"header">) {
   const margin = useAtlasNormalMode() ? "[&>:last-child]:mr-24" : "[&>:last-child]:mr-32";
+  const isInTopBar = use(TopBarContext) !== undefined;
   // Une session garde ses panneaux pendant qu'un graphe a la main, mais la barre du haut est à lui.
   if (use(PaneActionsContext)?.isActive === false) return null;
   return (
     <InTopBar>
-      <header {...props} className={cn(props.className, margin)} />
+      {/* Dans la barre commune, son fond cacherait le trait du bas. */}
+      <header {...props} className={cn(props.className, margin, isInTopBar && "bg-transparent")} />
     </InTopBar>
   );
 }
