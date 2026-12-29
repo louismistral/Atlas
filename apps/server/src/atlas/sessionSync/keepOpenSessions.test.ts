@@ -1,8 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- fichiers temporaires et source de la boucle.
 // [Atlas] A37 : seules les sessions rangées en Settled, depuis assez longtemps, sont effacées (Claude, Codex).
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeZlib from "node:zlib";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -11,6 +13,7 @@ import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import {
   cleanupPeriodDays,
   idleCodexSessions,
+  isCodexExec,
   settledCodexSessionIds,
 } from "./deleteSettledCodex.ts";
 import { openClaudeSessionIds, refreshSessionFiles } from "./keepOpenSessions.ts";
@@ -131,7 +134,9 @@ it("garde une session Codex reprise récemment, et n'efface rien sans délai lis
   write("sessions/2026/09/01", uuid(4), 5);
   write("sessions/2026/09/01", uuid(5), 120, "jsonl.zst");
   write("sessions/2026/09/01", uuid(5), 5);
-  expect([...idleCodexSessions(home, NOW - 90 * DAY)].toSorted()).toEqual([1, 2, 3].map(uuid));
+  expect([...idleCodexSessions(home, NOW - 90 * DAY).keys()].toSorted()).toEqual(
+    [1, 2, 3].map(uuid),
+  );
 
   expect(cleanupPeriodDays(home)).toBe(null);
   for (const [value, days] of [
@@ -145,5 +150,23 @@ it("garde une session Codex reprise récemment, et n'efface rien sans délai lis
     );
     expect(cleanupPeriodDays(home)).toBe(days);
   }
+  NodeFS.rmSync(home, { recursive: true, force: true });
+});
+
+it("ne reconnaît comme session de script que celles de codex exec, même compressées", () => {
+  const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "atlas-a37-"));
+  const write = (name: string, content: string | Buffer) => {
+    const file = NodePath.join(home, name);
+    NodeFS.writeFileSync(file, content);
+    return file;
+  };
+  const session = (originator: string) =>
+    `${JSON.stringify({ type: "session_meta", payload: { originator, source: "exec" } })}\n{"suite":"codex_exec"}\n`;
+  const long = session("codex_exec") + NodeCrypto.randomBytes(2 * 1024 * 1024).toString("hex");
+  expect(isCodexExec(write("a.jsonl", session("codex_exec")))).toBe(true);
+  expect(isCodexExec(write("b.jsonl.zst", NodeZlib.zstdCompressSync(long)))).toBe(true);
+  expect(isCodexExec(write("c.jsonl", session("Codex Desktop")))).toBe(false);
+  expect(isCodexExec(write("d.jsonl", "illisible"))).toBe(false);
+  expect(isCodexExec(NodePath.join(home, "absent.jsonl"))).toBe(false);
   NodeFS.rmSync(home, { recursive: true, force: true });
 });
