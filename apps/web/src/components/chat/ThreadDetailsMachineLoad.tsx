@@ -14,6 +14,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { useGT, plural, part } from "gt-react";
 import { use, useState, useSyncExternalStore } from "react";
 
+import { AtlasGpuRow } from "../../atlas/gpu/AtlasGpuRow"; // [Atlas] A40
 import { formatBytes } from "../../lib/formatBytes";
 import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
@@ -219,6 +220,8 @@ export function ThreadDetailsMachineLoad({
             </span>
           }
         />
+        {/* [Atlas] A40 : usage et température de la carte graphique */}
+        <AtlasGpuRow environmentId={environmentId} active={pollingActive} />
         <UsageRow
           label={gt({ context: "machine load row label" })`Memory`}
           fill={
