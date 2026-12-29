@@ -3,6 +3,7 @@
 import * as NodeFS from "node:fs";
 import { expect, it } from "vite-plus/test";
 
+import { LIMIT_BARS } from "./limitBars";
 import { weekElapsed, weekPace } from "./weekPace";
 
 it("la semaine part du vendredi 00:00 et l'écart suit le rythme linéaire", () => {
@@ -20,4 +21,14 @@ it("le pied de la barre affiche les quotas", () => {
     "utf8",
   );
   expect(src).toContain("<AtlasQuotaFooter />");
+});
+
+it("le détail de session garde une barre par limite, comptée en utilisé", () => {
+  const src = NodeFS.readFileSync(
+    new URL("../../components/chat/ThreadDetailsUsage.tsx", import.meta.url),
+    "utf8",
+  );
+  expect(LIMIT_BARS).toBe(true);
+  expect(src).toContain("usageLimitsShowUsed) || LIMIT_BARS");
+  expect(src.match(/if \(LIMIT_BARS\)/g)).toHaveLength(2);
 });

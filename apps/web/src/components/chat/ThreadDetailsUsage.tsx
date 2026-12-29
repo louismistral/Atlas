@@ -33,6 +33,7 @@ import type { ContextWindowSnapshot } from "@t3tools/client-runtime/state/contex
 import { resolveProvidersForCwd } from "@t3tools/client-runtime/providerSkills";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { formatContextWindowTokens } from "../../lib/contextWindow";
+import { LIMIT_BARS } from "../../atlas/quota/limitBars"; // [Atlas] A3
 import { cn } from "../../lib/utils";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { providerClients } from "../settings/providerDriverMeta";
@@ -102,7 +103,8 @@ export function ThreadDetailsUsage({
     useAtomValue(serverEnvironment.providersValueAtom(environmentId)) ?? EMPTY_SERVER_PROVIDERS,
     cwd,
   );
-  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  // [Atlas] A3 : compté en utilisé, comme le bas de la barre et le contexte
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed) || LIMIT_BARS;
   const limitsRef = useRef<HTMLDivElement>(null);
   const nowMinute = useNowMinute();
   const now = Date.parse(`${nowMinute}:00Z`);
@@ -163,12 +165,16 @@ export function ThreadDetailsUsage({
       title={gt`Usage limits`}
       showHeading={false}
       data-thread-details-compact-rows={
-        limits?.needsUsageAccess || rows.length === 0 ? true : undefined
+        // [Atlas] A3
+        LIMIT_BARS || limits?.needsUsageAccess || rows.length === 0 ? true : undefined
       }
     >
       <div
         ref={limitsRef}
-        className="grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 gap-y-1 text-xs"
+        className={cn(
+          "grid grid-cols-[auto_minmax(3rem,1fr)_auto] gap-x-3 text-xs",
+          !LIMIT_BARS && "gap-y-1", // [Atlas] A3
+        )}
       >
         {limits?.needsUsageAccess && providerInstanceId !== null ? (
           <UsageAccessRow
@@ -188,6 +194,19 @@ export function ThreadDetailsUsage({
           />
         ) : null}
         {groups.map(({ key, group, limits, weeklyLimits }) => {
+          // [Atlas] A3 : une barre par limite, toujours visible, au lieu du groupe replié de T3
+          if (LIMIT_BARS) {
+            return limits.map(({ key, reading }) => (
+              <LimitRow
+                key={key}
+                anchor={limitsRef}
+                now={now}
+                showUsed={showUsed}
+                accountLabel={group[0].accountLabel}
+                reading={reading}
+              />
+            ));
+          }
           const { driver, accountLabel, window: first } = group[0];
           const pool = "members" in first ? first : null;
           const label =
@@ -536,6 +555,31 @@ function LimitRow({
       ? gt`${{ label: window.label }}: ${{ left }}% left across ${{ accounts }} accounts`
       : gt`${{ label: window.label }}: ${{ left }}% left`;
   const ariaValue = showUsed ? gt`${{ used: displayed }}% used` : gt`${{ left }}% left`;
+  // [Atlas] A3
+  if (LIMIT_BARS) {
+    return (
+      <UsageRow
+        label={window.label}
+        fill={displayed}
+        tone={tone}
+        tick={tick}
+        value={`${displayed}%`}
+        ariaValue={ariaValue}
+        description={details}
+        opensUsage
+        tooltip={
+          <>
+            <span className="text-foreground">{title}</span>
+            {details.map((detail) => (
+              <span key={detail} className="text-muted-foreground">
+                {detail}
+              </span>
+            ))}
+          </>
+        }
+      />
+    );
+  }
   const wide = member !== undefined || window.label.length > 9 || window.label.includes("·");
   return (
     <Tooltip>
