@@ -3,6 +3,7 @@ import {
   readAloudLevel,
   smoothReadAloudLevel,
 } from "@t3tools/shared/read-aloud";
+import { hear } from "../atlas/voice/sound"; // [Atlas] A39
 
 const SAMPLES = 1024;
 
@@ -67,6 +68,7 @@ export function playbackLevels(audio: HTMLAudioElement, listener: (level: number
       if (level) listener((level = 0));
       return;
     }
+    hear("claude", analyser); // [Atlas] A39 : l'orbe bouge avec ce son
     analyser.getFloatTimeDomainData(samples);
     let energy = 0;
     for (const sample of samples) energy += sample * sample;

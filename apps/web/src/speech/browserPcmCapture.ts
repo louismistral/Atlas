@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/voice-input";
 import * as Schema from "effect/Schema";
 import { requestMicrophone } from "./requestMicrophone";
+import { hearMicrophone } from "../atlas/voice/sound"; // [Atlas] A39
 import workletUrl from "./pcmWorklet.ts?worker&url";
 import { msg } from "gt-react";
 import {
@@ -159,6 +160,7 @@ export function createBrowserPcmCapture(
           input.onError({ ...messageFromError(error), code: "microphone-failed" });
         };
         context.createMediaStreamSource(captured).connect(node);
+        hearMicrophone(context, captured); // [Atlas] A39 : l'orbe bouge avec le micro
         // The processor emits silence, keeping the graph active without microphone playback.
         node.connect(context.destination);
         await context.resume();

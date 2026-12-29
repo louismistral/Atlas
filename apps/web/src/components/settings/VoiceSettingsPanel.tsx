@@ -1,5 +1,6 @@
 import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
+import { AtlasOrbSettings } from "../../atlas/voice/OrbSettings"; // [Atlas] A39
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import {
@@ -2110,6 +2111,8 @@ export function VoiceSettingsPanel() {
         </AdvancedSettings>
       </SettingsSection>
       <ReadAloudSettingsSection />
+      {/* [Atlas] A39 : le style de l'orbe */}
+      <AtlasOrbSettings />
     </SettingsPageContainer>
   );
 }

@@ -127,6 +127,18 @@ and brings you back to the word being read after you scroll away. Click or tap a
 reply to continue reading from it. You can also select text in a reply and choose **Read from
 here**.
 
+<!-- [Atlas] A39 : l'orbe et la conversation à voix haute. -->
+
+Press the left **Alt** key twice to have the latest reply read aloud, and twice again to pause or
+resume. Under the reply being read, and in the player, you can also restart, or go 10 seconds back
+or forward.
+
+To talk with the agent instead of typing, select **Talk with the agent** next to the microphone.
+Your message is sent once you stop talking for two seconds, the reply is read aloud, and then it
+listens again. Select the orb, or press the left **Alt** key twice, to send right away or to cut the reply
+short. Press **Escape** to end the conversation. The first message asks the agent for short replies;
+messages you speak start with 🎙️. Choose how the orb looks in **Settings → Voice**.
+
 System voices run on your device. Grok TTS, OpenRouter, and ElevenLabs send the reply text
 through your selected environment and use API billing. They share the API keys saved for dictation. Choose a model and
 voice, then use the preview to try it. For OpenRouter, you can choose **Sign in with OpenRouter**

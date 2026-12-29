@@ -497,6 +497,8 @@ const LOCAL_SYNTHESIS_MODELS: readonly LocalModel[] = [
     128_117_408,
     "ae7e6d536c20245d216a7ec9404124cf67f913380bf41a6380c55d6ca9dbaef5",
     [
+      // [Atlas] A39 : la voix choisie par Louis, livrée avec le modèle mais pas proposée par T3
+      ["estelle", 7_571_256, "d9efd55657f74ba9483caec23f9fd1d155e121b058feef86af3760d54ea8aa15"],
       ["alba", 6_244_152, "4c80b1438668290542068bbc9515abd2c267f4cc86764c6633fcde395d1b2681"],
       ["anna", 7_620_408, "7a7fae31e4b0e16102cb2514f96189cdb57c8403f5f7aba2b37aa942e2d03488"],
       ["eve", 6_145_848, "b642a43b786fb60571656814cc66f9c24f8a457ea9f727903ea97d647d5ceedb"],

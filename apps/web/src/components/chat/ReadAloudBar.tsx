@@ -17,6 +17,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { ComposerBanner } from "./ComposerBanner";
 import { VoiceWaveform } from "./VoiceInputPill";
+import { AtlasReadingOrb, AtlasReadingSkips } from "../../atlas/voice/ReadingControls"; // [Atlas] A39
 
 /** Tucked above the composer while a reply is read: what it is doing, how loud, how fast. */
 export function ReadAloudBar() {
@@ -71,6 +72,8 @@ export function ReadAloudBar() {
                   ? gt`Paused`
                   : gt`Reading aloud`}
             </span>
+            {/* [Atlas] A39 : recommencer, −10 s, +10 s */}
+            <AtlasReadingSkips id={state.id} />
           </ComposerBanner.Content>
           <ComposerBanner.Actions className="flex-nowrap">
             {away ? (
@@ -83,8 +86,11 @@ export function ReadAloudBar() {
                 {gt`Jump to current`}
               </Badge>
             ) : null}
-            <div className="flex w-12 items-center">
-              <VoiceWaveform level={paused ? 0 : level} />
+            {/* [Atlas] A39 : l'orbe, à la place de l'onde (w-12 chez T3) */}
+            <div className="relative flex w-16 items-center self-stretch">
+              <AtlasReadingOrb isPaused={paused}>
+                <VoiceWaveform level={paused ? 0 : level} />
+              </AtlasReadingOrb>
             </div>
             {/* As wide as the widest speed, so picking one never moves the waveform. */}
             <div className="flex w-18 justify-end">

@@ -508,6 +508,7 @@ import {
 import { AtlasCacheBar } from "../atlas/cache/AtlasCacheBar"; // [Atlas] A4
 import { atlasOfferResumeCompaction } from "../atlas/compact/manualCompact"; // [Atlas] A31
 import { AtlasApiUsagePanel } from "../atlas/apiUsage/AtlasApiUsage"; // [Atlas] A32
+import { AtlasVoice } from "../atlas/voice/AtlasVoice"; // [Atlas] A39
 
 const EMPTY_PROVIDERS: ServerProvider[] = [];
 const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
@@ -4451,6 +4452,21 @@ export default function ChatView(props: ChatViewProps) {
                 />
               )}
             </div>
+
+            {/* [Atlas] A39 : la voix de cette session, et l'orbe au milieu */}
+            <AtlasVoice
+              threadKey={displayedTimelineKey}
+              environmentId={activeThread.environmentId}
+              thread={routeThreadDetailRef}
+              composer={composerRef}
+              isWorking={isWorking}
+              isAsking={
+                activePendingApproval !== null ||
+                activePendingUserInput !== null ||
+                activeThreadShell?.hasPendingUserInput === true
+              }
+              bottom={isDraftHeroState ? "calc(50% + 9rem)" : composerReservedHeight}
+            />
 
             <div
               {...workspaceAreaProps(

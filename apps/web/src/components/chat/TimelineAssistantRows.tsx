@@ -1,5 +1,6 @@
 import { htmlRenderCitation } from "@t3tools/client-runtime/html-render-citation";
-import { ReadAloudButton, toastReadAloudError } from "./ReadAloudButton";
+import { toastReadAloudError } from "./ReadAloudButton";
+import { AtlasReadAloudButton as ReadAloudButton } from "../../atlas/voice/ReadingControls"; // [Atlas] A39 : pause et sauts de 10 s pendant la lecture
 import {
   clearReadAloudHover,
   hoverReadAloudWord,
@@ -288,6 +289,7 @@ function AssistantMessageMeta({
         alwaysVisible
           ? "opacity-100"
           : "opacity-0 pointer-coarse:opacity-100 focus-within:opacity-100 group-hover/assistant:opacity-100 has-[[aria-describedby]]:opacity-100",
+        "has-data-atlas-reading:opacity-100", // [Atlas] A39 : les boutons de lecture restent visibles
         className,
       )}
     >
