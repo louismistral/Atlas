@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- fichiers temporaires et source de la boucle.
-// [Atlas] A37 : seules les sessions rangées en Settled vieillissent jusqu'au nettoyage de Claude.
+// [Atlas] A37 : seules les sessions rangées en Settled, depuis assez longtemps, sont effacées (Claude, Codex).
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -8,6 +8,11 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import {
+  cleanupPeriodDays,
+  idleCodexSessions,
+  settledCodexSessionIds,
+} from "./deleteSettledCodex.ts";
 import { openClaudeSessionIds, refreshSessionFiles } from "./keepOpenSessions.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -64,4 +69,81 @@ it.effect("rafraîchit les fichiers d'une session ouverte, jamais ceux d'une ses
 it("la boucle d'Atlas garde le passage A37", () => {
   const loop = NodeFS.readFileSync(new URL("./sessionSync.ts", import.meta.url), "utf8");
   expect(loop).toContain("yield* openClaudeSessionIds");
+  expect(loop).toContain("yield* deleteSettledCodexSessions(");
+});
+
+it.effect("ne propose à l'effacement que les sessions Codex rangées depuis assez longtemps", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const old = "2026-09-01T00:00:00.000Z";
+    const recent = "2026-12-20T00:00:00.000Z";
+    const insert = (
+      id: string,
+      settledAt: string | null,
+      { parent = null as string | null, nativeId = id, driver = "codex", deleted = false } = {},
+    ) =>
+      Effect.all([
+        sql`INSERT INTO orchestration_v2_projection_threads (
+            thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            created_at, updated_at, deleted_at, payload_json
+          ) VALUES (${id}, 'p', ${id}, 'x', 'full-access', 'default', ${old}, ${old},
+            ${deleted ? old : null}, ${JSON.stringify({
+              settledOverride: settledAt === null ? null : "settled",
+              settledAt,
+              lineage: { parentThreadId: parent },
+            })})`,
+        sql`INSERT INTO orchestration_v2_projection_provider_threads (
+            provider_thread_id, thread_id, provider, driver, status, updated_at, payload_json
+          ) VALUES (${`pt-${id}`}, ${id}, ${driver}, ${driver}, 'idle', ${old},
+            ${JSON.stringify({ nativeThreadRef: { nativeId } })})`,
+      ]);
+    yield* insert("rangee", old);
+    yield* insert("ouverte", null);
+    yield* insert("rangee-hier", recent);
+    yield* insert("claude", old, { driver: "claudeAgent" });
+    yield* insert("supprimee", old, { deleted: true });
+    // Un petit-enfant ouvert protège toute sa lignée, pas ses cousins.
+    yield* insert("aieul", old);
+    yield* insert("parent", old, { parent: "aieul" });
+    yield* insert("petit-enfant", null, { parent: "parent" });
+    yield* insert("cousin", old, { parent: "aieul" });
+    // La même session Codex dans deux fils, dont un ouvert.
+    yield* insert("copie-a", old, { nativeId: "partagee" });
+    yield* insert("copie-b", null, { nativeId: "partagee" });
+    const ids = yield* settledCodexSessionIds("2026-09-27T12:00:00.000Z");
+    expect(ids.toSorted()).toEqual(["cousin", "rangee"]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
+);
+
+it("garde une session Codex reprise récemment, et n'efface rien sans délai lisible", () => {
+  const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "atlas-a37-"));
+  const uuid = (n: number) => `01a2beb1-024a-7571-8bd5-00000000000${n}`;
+  const write = (folder: string, id: string, ageDays: number, extension = "jsonl") => {
+    const file = NodePath.join(home, folder, `rollout-2026-09-01T00-00-00-${id}.${extension}`);
+    NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+    NodeFS.writeFileSync(file, "contenu");
+    const seconds = (NOW - ageDays * DAY) / 1000;
+    NodeFS.utimesSync(file, seconds, seconds);
+  };
+  write("sessions/2026/09/01", uuid(1), 120);
+  write("sessions/2026/09/01", uuid(2), 120, "jsonl.zst");
+  write("archived_sessions", uuid(3), 120);
+  write("sessions/2026/09/01", uuid(4), 5);
+  write("sessions/2026/09/01", uuid(5), 120, "jsonl.zst");
+  write("sessions/2026/09/01", uuid(5), 5);
+  expect([...idleCodexSessions(home, NOW - 90 * DAY)].toSorted()).toEqual([1, 2, 3].map(uuid));
+
+  expect(cleanupPeriodDays(home)).toBe(null);
+  for (const [value, days] of [
+    [90, 90],
+    [0, null],
+    ["90", null],
+  ] as const) {
+    NodeFS.writeFileSync(
+      NodePath.join(home, "settings.json"),
+      JSON.stringify({ cleanupPeriodDays: value }),
+    );
+    expect(cleanupPeriodDays(home)).toBe(days);
+  }
+  NodeFS.rmSync(home, { recursive: true, force: true });
 });
