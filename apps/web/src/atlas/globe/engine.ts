@@ -638,7 +638,7 @@ export function createEngine(
   };
 
   const waveAt = (t: number) => {
-    if (arrival === null || isStill) return null;
+    if (arrival === null || isStill || !isLive) return null;
     const red = redden(t - arrival.since);
     return red && { from: arrival.order.p, ...red };
   };
@@ -652,8 +652,8 @@ export function createEngine(
       return;
     }
     const spike = spikes.find((entry) => entry.orders.some(({ key }) => key === order.key));
-    // Date remontée avant la commande, ou boutique cachée.
-    if (!spike || order.day > day) {
+    // À une date passée, ou sa boutique cachée.
+    if (!spike || !isLive) {
       news.style.opacity = "";
       return;
     }
