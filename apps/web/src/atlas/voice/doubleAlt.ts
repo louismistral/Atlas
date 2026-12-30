@@ -28,8 +28,27 @@ export function onDoubleAlt(view: Window, action: () => void) {
   const options = { capture: true, signal: stop.signal };
   view.addEventListener("keydown", onKeyDown, options);
   view.addEventListener("keyup", onKeyUp, options);
-  // Alt maintenu avec la souris ou la molette, ou Alt + Tab, n'est pas un appui.
-  for (const type of ["pointerdown", "wheel", "blur"] as const)
-    view.addEventListener(type, forget, { ...options, passive: true });
+  // Alt + clic, ou Alt + Tab, n'est pas un appui.
+  for (const type of ["pointerdown", "blur"] as const) view.addEventListener(type, forget, options);
   return () => stop.abort();
+}
+
+/** Les sessions à l'écran ; celle qui a eu la main en dernier est la première, même si un graphe ou un globe l'a prise depuis. */
+let sessions: ReadonlyArray<{ readonly view: Window; readonly answer: () => void }> = [];
+
+/** `answer` répond au double Alt gauche de sa fenêtre quand sa session est la première ; renvoie de quoi arrêter. */
+export function answerDoubleAlt(view: Window, answer: () => void) {
+  const session = { view, answer };
+  sessions = [...sessions, session];
+  const stop = onDoubleAlt(view, () => {
+    if (sessions.find((one) => one.view === view)?.answer === answer) answer();
+  });
+  return () => {
+    stop();
+    sessions = sessions.filter((one) => one !== session);
+  };
+}
+/** La session de `answer` prend la main. */
+export function leadDoubleAlt(answer: () => void) {
+  sessions = sessions.toSorted((a, b) => Number(b.answer === answer) - Number(a.answer === answer));
 }

@@ -13,6 +13,7 @@ import type { ChatComposerHandle } from "../../components/chat/ChatComposer";
 import { ESCAPE_LAYER_SELECTOR } from "../../components/chat/composerFocusRedirect";
 import { threadLinkOrigins } from "../../components/chat/MarkdownThreadLink";
 import { toastReadAloudError } from "../../components/chat/ReadAloudButton";
+import { toastManager } from "../../components/ui/toast";
 import { getClientSettings } from "../../hooks/useSettings";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { useOwnerWindow } from "../../lib/ownerWindow";
@@ -42,7 +43,7 @@ import {
   type Line,
 } from "./conversation";
 import { hasVoice } from "./ConversationButton";
-import { onDoubleAlt } from "./doubleAlt";
+import { answerDoubleAlt, leadDoubleAlt } from "./doubleAlt";
 import { installEstelle } from "./installVoice";
 import type { OrbState } from "./orb/VoiceOrb";
 import { pauseOrResumeReading } from "./reading";
@@ -231,16 +232,22 @@ export function AtlasVoice({
 
   const onDouble = useStableCallback(() => {
     if (conversation) return cutShort();
-    if (pauseOrResumeReading() || !hasVoice()) return;
+    // La voix se prépare : un second double Alt ne doit pas la couper avant son premier mot.
+    if (reading === "loading" || pauseOrResumeReading() || !hasVoice()) return;
     const reply = lines.findLast((line) => isFinishedReply(line) && textOf(line).trim() !== "");
     if (reply) void readReply(reply);
+    else toastManager.add({ type: "info", title: "No reply to read here yet" });
   });
-  const takesDoubleAlt = conversation !== null || (!running && isInFront && !isBackground);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- écoute le clavier de la fenêtre pour la session qui a la main
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- écoute le clavier de la fenêtre tant que la session est à l'écran
   useEffect(
-    () => (takesDoubleAlt ? onDoubleAlt(view, onDouble) : undefined),
-    [takesDoubleAlt, view, onDouble],
+    () => (isHidden ? undefined : answerDoubleAlt(view, onDouble)),
+    [isHidden, view, onDouble],
   );
+  const hasHand = conversation !== null || (!running && isInFront && !isBackground);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- la session qui prend la main répond au double Alt
+  useEffect(() => {
+    if (hasHand && !isHidden) leadDoubleAlt(onDouble);
+  }, [hasHand, isHidden, onDouble]);
 
   const orb: OrbState | null = isDictating
     ? phase === "recording"

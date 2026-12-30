@@ -129,8 +129,8 @@ here**.
 
 <!-- [Atlas] A39 : l'orbe et la conversation à voix haute. -->
 
-Press the left **Alt** key twice to have the latest reply read aloud, and twice again to pause or
-resume. Under the reply being read, and in the player, you can also restart, or go 10 seconds back
+Press the left **Alt** key twice to have the latest reply of the session you used last read aloud, and
+twice again to pause or resume. Under the reply being read, and in the player, you can also restart, or go 10 seconds back
 or forward.
 
 To talk with the agent instead of typing, select **Talk with the agent** next to the microphone.

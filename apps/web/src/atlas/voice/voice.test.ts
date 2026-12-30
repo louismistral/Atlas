@@ -3,7 +3,7 @@ import { readAloudSpeech } from "@t3tools/shared/read-aloud";
 import { describe, expect, it } from "vite-plus/test";
 
 import { createConversation, nextStep, type Line } from "./conversation";
-import { onDoubleAlt } from "./doubleAlt";
+import { answerDoubleAlt, leadDoubleAlt, onDoubleAlt } from "./doubleAlt";
 import { createEar } from "./ear";
 import { BANDS } from "./orb/painter";
 import { skipTarget } from "./skip";
@@ -56,6 +56,34 @@ describe("onDoubleAlt", () => {
     expect(count([...tap(0), ...tap(900)])).toBe(0);
     expect(count([...tap(0), ["keydown", 200], ["keydown", 220, "Tab"], ["keyup", 260]])).toBe(0);
     expect(count([...tap(0), ["blur", 150], ...tap(200)])).toBe(0);
+  });
+  it("laisse répondre la dernière session qui a eu la main, dans chaque fenêtre", () => {
+    const [main, popOut] = [new EventTarget() as Window, new EventTarget() as Window];
+    const answered: string[] = [];
+    const [left, right, alone] = ["gauche", "droite", "à part"].map(
+      (name) => () => void answered.push(name),
+    ) as [() => void, () => void, () => void];
+    const stopLeft = answerDoubleAlt(main, left);
+    const stops = [answerDoubleAlt(main, right), answerDoubleAlt(popOut, alone)];
+    const double = (view: Window) => {
+      for (const [type, at] of [...tap(0), ...tap(200)])
+        view.dispatchEvent(
+          Object.defineProperty(Object.assign(new Event(type), { code: "AltLeft" }), "timeStamp", {
+            value: at,
+          }),
+        );
+    };
+    double(main);
+    leadDoubleAlt(right);
+    leadDoubleAlt(alone);
+    double(main);
+    double(popOut);
+    leadDoubleAlt(left);
+    stopLeft();
+    double(main);
+    for (const stop of stops) stop();
+    double(main);
+    expect(answered).toEqual(["gauche", "droite", "à part", "droite"]);
   });
 });
 
