@@ -19,6 +19,7 @@ import {
   zoomOf,
 } from "./camera";
 import { type Cell, cellOf, EDGE, FINENESS, putCell } from "./cells";
+import { playOrderSound } from "./orderSound";
 import { arrive, ARRIVE_MS, coast, follow, redden, strike, STRIKE_MS, turn } from "./motion";
 import {
   type Cluster,
@@ -250,6 +251,8 @@ export function createEngine(
   let allOrders: ReadonlyArray<Placed> = [];
   /** Arrivées, pas encore montrées. */
   let waiting: ReadonlyArray<Placed> = [];
+  /** Son déjà joué, fenêtre cachée : le globe ne se dessine qu'à son retour. */
+  const heard = new WeakSet<Placed>();
   /** Celles des boutiques affichées. */
   let orders: ReadonlyArray<Placed> = [];
   let days: ReadonlyArray<DayTotals> = [];
@@ -434,6 +437,7 @@ export function createEngine(
     waiting = others;
     select();
     if (options?.hiddenShops.includes(order.shop)) return;
+    if (!heard.has(order)) playOrderSound();
     strikes.set(order, t);
     arrival = { order, since: t };
     view.setState({
@@ -1100,6 +1104,11 @@ export function createEngine(
           ? []
           : allOrders.filter((order) => !before.has(order.key) && now() - order.day < 1);
       last = next;
+      const missed = fresh.filter(({ shop }) => !options?.hiddenShops.includes(shop));
+      if (document.hidden && isLive && !isPlaying && missed.length > 0) {
+        playOrderSound();
+        for (const order of missed) heard.add(order);
+      }
       const present = new Set(allOrders);
       waiting = [...waiting.filter((order) => present.has(order)), ...fresh].slice(-NEWS_AT_ONCE);
       select();
