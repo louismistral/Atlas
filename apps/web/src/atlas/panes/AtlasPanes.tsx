@@ -1,7 +1,7 @@
 // [Atlas] A23 : zone des sessions divisée façon Blender. La zone active (la dernière cliquée) affiche
 // la vue normale de T3, celle de l'adresse, avec ses panneaux ; quand un graphe ou le globe a la main, la
-// dernière session active garde la sienne. Les autres montrent leur session comme le side chat. À plusieurs
-// zones, l'en-tête de la session active monte dans une barre du haut commune.
+// dernière session active garde la sienne. Les autres montrent leur session comme le side chat, avec ses
+// détails. À plusieurs zones, l'en-tête de la session active monte dans une barre du haut commune.
 import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
 import { useNavigate } from "@tanstack/react-router";
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
@@ -82,7 +82,11 @@ const TEXT = Schema.String;
   }
 }
 
-const NO_PARENT_PANEL = { openToolDiff: () => {}, runShellCommand: () => {} };
+const NO_PARENT_PANEL = {
+  openToolDiff: () => {},
+  runShellCommand: () => {},
+  keepsDetails: true,
+} as const;
 const EDITABLE = '[contenteditable="true"], textarea';
 const SNAP_PX = 15;
 let seq = 0;

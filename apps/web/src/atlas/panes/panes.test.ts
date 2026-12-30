@@ -79,6 +79,17 @@ it("un panneau ouvert par type : passer d'une session à un graphe ne ferme rien
   expect(fronts()).toEqual(["main", "g2"]);
 });
 
+it("chaque zone garde les détails de sa session quand une autre a la main", () => {
+  const read = (p: string) => NodeFS.readFileSync(new URL(p, import.meta.url), "utf8");
+  expect(read("./AtlasPanes.tsx")).toContain("keepsDetails: true");
+  const chat = read("../../components/ChatView.tsx");
+  expect(chat).toContain("!embedded || parentPanel?.keepsDetails === true");
+  expect(chat).toContain('keepsDetails ? "inline" : threadPanelPresentation');
+  expect(read("../../components/chat/ThreadDetailsCard.tsx")).toContain(
+    "(isLaidOver && popoverOpen)",
+  );
+});
+
 it("borne la taille d'une zone et relit un état abîmé comme une seule zone", () => {
   const state = splitPane(parsePanes("", T), "main", "row", { split: "s", leaf: "b" });
   const root = setRatio(state, "s", 2).root;

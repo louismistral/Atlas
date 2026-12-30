@@ -20,6 +20,7 @@ import {
 import { observeResize } from "../../lib/observeResize";
 import { requestWorkspaceFocus } from "../../lib/workspaceFocus";
 import { useOwnerWindow } from "../../lib/ownerWindow";
+import { useKeepsDetails } from "../../atlas/panes/paneActions"; // [Atlas] A23
 
 // Environment and workspace stay visible at compact density so they remain reachable by scrolling
 // without pushing previously compact cards into essential density.
@@ -86,7 +87,16 @@ export function ThreadDetailsCard({
   });
   const contentHeights =
     measurements.key === measurementKey ? measurements.heights : { full: 0, compact: 0 };
-  const height = placement?.height ?? Math.max(0, (canvas?.container.height ?? 0) - 52);
+  // [Atlas] A23 : à plusieurs zones, une carte sans place à côté du chat se pose dessus, au lieu d'être une
+  // fenêtre flottante qui se ferme au premier clic dans une autre zone. Elle laisse la saisie libre.
+  const isLaidOver = useKeepsDetails() && placement === null;
+  const height =
+    placement?.height ??
+    Math.max(
+      0,
+      (canvas?.container.height ?? 0) -
+        (isLaidOver ? topInset + 2 * THREAD_DETAILS_CARD_GAP + (canvas?.composerHeight ?? 0) : 52),
+    );
   const density = resolveThreadDetailsCardDensity(height, contentHeights);
   const measureDetailsCard = canvas?.measureDetailsCard;
   const cardWidth = preferredPlacement?.width;
@@ -158,7 +168,7 @@ export function ThreadDetailsCard({
         mode === "popover" &&
           "max-h-[min(calc(100dvh-6.5rem),calc(var(--available-height,100dvh)-1rem))]",
       )}
-      style={placement ? { maxHeight: height } : undefined}
+      style={placement || isLaidOver ? { maxHeight: height } : undefined}
       onContextMenu={onContextMenu}
       data-thread-details-card
     >
@@ -170,7 +180,7 @@ export function ThreadDetailsCard({
   return (
     <Popover
       handle={handle}
-      open={mode === "popover" && popoverOpen}
+      open={mode === "popover" && popoverOpen && !isLaidOver}
       onOpenChange={(open, details) => {
         // Escape during a block drag cancels the drag, which listens on the document.
         if (
@@ -196,7 +206,7 @@ export function ThreadDetailsCard({
         useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", open);
       }}
     >
-      {placement && inlineOpen ? (
+      {(placement && inlineOpen) || (isLaidOver && popoverOpen) ? (
         <aside
           {...detailsArea}
           data-workspace-focus-key={`details:${threadRef.environmentId}:${threadRef.threadId}`}
@@ -206,9 +216,10 @@ export function ThreadDetailsCard({
             topInset > 0 && "transition-[top] duration-150 ease-out motion-reduce:transition-none",
           )}
           style={{
-            right: placement.right,
-            top: placement.y,
-            width: placement.width,
+            right: placement?.right ?? THREAD_DETAILS_CARD_GAP,
+            top: placement?.y ?? THREAD_DETAILS_CARD_GAP + topInset,
+            width: placement?.width ?? "var(--thread-details-panel-width)",
+            maxWidth: `calc(100% - ${2 * THREAD_DETAILS_CARD_GAP}px)`, // [Atlas] A23
             maxHeight: height,
           }}
           data-density={density}
@@ -238,7 +249,7 @@ export function ThreadDetailsCard({
         variant="panel"
         padding="none"
       >
-        {mode === "popover" ? (
+        {mode === "popover" && !isLaidOver ? (
           <div data-density={density} data-thread-details-panel="popover">
             {card}
           </div>

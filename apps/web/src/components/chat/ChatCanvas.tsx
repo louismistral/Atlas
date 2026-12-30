@@ -200,6 +200,7 @@ export function ChatCanvas({
     previewKey: preview?.key ?? null,
     measureDetailsCard: store.getState().measureDetailsCard,
     detailsCardTopInset: model.detailsCardTopInset,
+    composerHeight: measurements.composerHeight, // [Atlas] A23
     preferredDetailsCard: model.preferredDetailsCard,
     detailsCardPlacement: model.detailsCardPlacement,
   };

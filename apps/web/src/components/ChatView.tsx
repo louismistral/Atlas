@@ -399,7 +399,7 @@ import { ProviderSubagentBar } from "./chat/ProviderSubagentBar";
 import { getTriggerDisplayModelName } from "./chat/providerIconUtils";
 import { resolveScrollToEndClearance } from "./composerFooterLayout";
 import { ChatHeader } from "./chat/ChatHeader";
-import { AtlasTopBarHeader } from "../atlas/panes/paneActions"; // [Atlas] A23
+import { AtlasTopBarHeader, useKeepsDetails } from "../atlas/panes/paneActions"; // [Atlas] A23
 import { useSideChat } from "./chat/useSideChat";
 import { sideThreadComposer, sideThreadKindOf } from "@t3tools/client-runtime/side-thread";
 import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
@@ -2381,7 +2381,10 @@ export default function ChatView(props: ChatViewProps) {
       ? activePreviewMiniPlayer
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
-  const detailsCardThread = embedded ? null : activeThreadRef;
+  // [Atlas] A23 : une zone garde ses détails quand une autre a la main
+  const showsDetails = !embedded || parentPanel?.keepsDetails === true;
+  const keepsDetails = useKeepsDetails();
+  const detailsCardThread = showsDetails ? activeThreadRef : null;
   const threadPanelInlineOpen = useRightPanelStore((state) =>
     selectThreadPanelOpen(state.threadPanelVisibilityByThreadKey, detailsCardThread, "inline"),
   );
@@ -4147,7 +4150,8 @@ export default function ChatView(props: ChatViewProps) {
     terminalOpen: terminalUiState.terminalOpen,
     terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),
     threadPanelOpen,
-    threadPanelPresentation,
+    // [Atlas] A23 : à plusieurs zones, la carte n'est jamais une fenêtre flottante, le bouton suffit
+    threadPanelPresentation: keepsDetails ? "inline" : threadPanelPresentation,
     threadPanelPopoverHandle,
     threadPanelShortcutLabel: shortcutLabelForCommand(keybindings, "threadPanel.toggle"),
     rightPanelAvailable: activeProject !== null,
@@ -4194,7 +4198,7 @@ export default function ChatView(props: ChatViewProps) {
     projectId: detailsProjectId,
     worktreePath: detailsWorktreePath,
   } = activeThread;
-  const detailsTaskList = embedded ? null : findLatestTaskList(serverProjection);
+  const detailsTaskList = showsDetails ? findLatestTaskList(serverProjection) : null; // [Atlas] A23
 
   const content = (
     <div
@@ -4847,7 +4851,7 @@ export default function ChatView(props: ChatViewProps) {
               />
             ) : null}
 
-            {embedded ? null : (
+            {!showsDetails ? null : ( // [Atlas] A23
               <>
                 <BranchRestoreConfirmHost
                   threadKey={activeThreadKey}

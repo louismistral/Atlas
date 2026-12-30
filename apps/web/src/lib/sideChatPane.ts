@@ -32,6 +32,8 @@ export interface SideChatParentPanel {
   readonly hostRef: ScopedThreadRef;
   readonly openToolDiff: (target: ToolCallDiffTarget) => void;
   readonly runShellCommand: (command: string) => void;
+  /** [Atlas] A23 : une zone à côté de la zone active, qui garde ses détails de session. */
+  readonly keepsDetails?: true;
 }
 
 /**

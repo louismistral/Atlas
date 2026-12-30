@@ -27,6 +27,9 @@ export const PaneActionsContext = createContext<{
 // La barre du haut commune des zones ; `undefined` : une seule zone, l'en-tête reste à sa place.
 export const TopBarContext = createContext<HTMLElement | null | undefined>(undefined);
 
+/** Plusieurs zones : les détails de chaque session restent dans la sienne, un clic ailleurs ne les ferme pas. */
+export const useKeepsDetails = () => use(TopBarContext) !== undefined;
+
 /** Un en-tête : à sa place, ou dans la barre du haut commune quand il y a plusieurs zones. */
 export function InTopBar({ children }: { readonly children: ReactNode }) {
   const topBar = use(TopBarContext);

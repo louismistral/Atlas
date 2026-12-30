@@ -6,6 +6,7 @@ import { page } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";
 import { useRightPanelStore } from "../../rightPanelStore";
 import { PopoverCreateHandle } from "../ui/popover";
+import { TopBarContext } from "../../atlas/panes/paneActions"; // [Atlas] A23
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
@@ -101,6 +102,34 @@ function Card({
     </StrictMode>
   );
 }
+
+// [Atlas] A23 : la fenêtre flottante se fermait au clic dans une autre zone
+it("keeps the details of two narrow panes open while clicking from one to the other", async () => {
+  const threadA = { ...threadB, threadId: ThreadId.make("thread-a") };
+  using fixture = setup();
+  await using _screen = await render(
+    <TopBarContext value={document.body}>
+      {[threadA, threadB].map((threadRef) => (
+        <section key={threadRef.threadId} style={{ position: "relative", height: 400, width: 500 }}>
+          <Card threadRef={threadRef} inline={false} fixture={fixture} />
+          <button type="button">Chat of {threadRef.threadId}</button>
+        </section>
+      ))}
+    </TopBarContext>,
+  );
+  const setOpen = (threadRef: ScopedThreadRef, open: boolean) =>
+    act(() => useRightPanelStore.getState().setThreadPanelOpen(threadRef, "popover", open));
+  await setOpen(threadA, true);
+  await setOpen(threadB, true);
+  for (const name of ["thread-b", "thread-a"]) {
+    await page.getByRole("button", { name: `Chat of ${name}` }).click();
+    await expect.element(page.getByText("Details for thread-a")).toBeVisible();
+    await expect.element(page.getByText("Details for thread-b")).toBeVisible();
+  }
+  await setOpen(threadA, false);
+  await expect.element(page.getByText("Details for thread-a")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Details for thread-b")).toBeVisible();
+});
 
 it("reopens after a normal close", async () => {
   using fixture = setup();
