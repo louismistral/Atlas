@@ -1,7 +1,8 @@
 // [Atlas] A36 : la zone du globe des commandes. Le moteur (`engine.ts`) dessine et suit les gestes ; ici, l'en-tête,
 // les textes et les boutons.
 import type { GlobeData } from "@t3tools/contracts/atlas";
-import { ExternalLinkIcon, GlobeIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { ExternalLinkIcon, GlobeIcon, PanelLeftIcon } from "lucide-react";
 import {
   type CSSProperties,
   type Dispatch,
@@ -14,7 +15,9 @@ import {
 } from "react";
 import { useStore } from "zustand";
 
+import { FileSurfaceAction } from "../../components/files/fileSurfaceChrome";
 import { Button } from "../../components/ui/button";
+import { useSidebarMobile } from "../../components/ui/sidebar";
 import { Spinner } from "../../components/ui/spinner";
 import { toastManager } from "../../components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "../../components/ui/toggle-group";
@@ -33,13 +36,17 @@ import { formatDay, formatMeasure, formatMoney, MEASURES, sumsAt } from "./order
 import { RULER_HEIGHT } from "./ruler";
 import type { World } from "./world";
 
-export default function AtlasGlobePane({ active }: { readonly active: boolean }) {
+function useFollowGlobe() {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- relit les commandes tant que le globe est à l'écran
   useEffect(() => {
     const stop = new AbortController();
     void followGlobe(stop.signal);
     return () => stop.abort();
   }, []);
+}
+
+export default function AtlasGlobePane({ active }: { readonly active: boolean }) {
+  useFollowGlobe();
   return (
     <section
       data-atlas="A36"
@@ -130,12 +137,13 @@ const openOrder = (url: string) =>
     ?.shell.openExternal(url)
     .catch(() => toastManager.add({ type: "error", title: "Unable to open the order" }));
 
-function Globe(props: {
+interface GlobeProps {
   readonly world: World;
   readonly data: GlobeData;
   readonly restart: Dispatch<SetStateAction<number>>;
-}) {
-  const { world, data, restart } = props;
+}
+/** Le moteur, le temps que le globe est à l'écran, et là où il dessine. `onTap` : voir `createEngine`. */
+function useGlobeEngine({ world, data, restart }: GlobeProps, onTap: (() => void) | null = null) {
   const box = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLCanvasElement>(null);
@@ -147,20 +155,32 @@ function Globe(props: {
   useEffect(() => {
     const made = createEngine(
       world,
-      { box: box.current!, stage: stage.current!, ruler: ruler.current!, news: news.current! },
+      {
+        box: box.current!,
+        stage: stage.current!,
+        // Le petit globe n'a pas de règle : la sienne n'est pas dans la page.
+        ruler: ruler.current ?? document.createElement("canvas"),
+        news: news.current!,
+      },
       () => restart((count) => count + 1),
       openOrder,
+      onTap,
     );
     setEngine(made);
     return () => made?.dispose();
-  }, [world, restart]);
+  }, [world, restart, onTap]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- donne au moteur les réglages
   useEffect(() => engine?.setOptions(options), [engine, options]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- donne au moteur les commandes
   useEffect(() => engine?.setData(data), [engine, data]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- le canvas ne suit pas les couleurs du thème : il se redessine
   useEffect(() => engine?.wake());
+  return { box, stage, ruler, news, engine };
+}
 
+function Globe(props: GlobeProps) {
+  const { data } = props;
+  const { box, stage, ruler, news, engine } = useGlobeEngine(props);
   if (engine === null) return <Message>This computer cannot draw the globe (WebGL2).</Message>;
   return (
     <div
@@ -205,6 +225,66 @@ function Globe(props: {
         {engine ? <News engine={engine} /> : null}
       </div>
       {engine ? <Hint engine={engine} /> : null}
+    </div>
+  );
+}
+
+/** Le globe seul, dans la barre des sessions. Un clic montre le bouton qui le rend à sa zone. */
+export function MiniGlobe() {
+  const { data } = useGlobeData();
+  const [world] = useState(loadWorld);
+  useFollowGlobe();
+  if (data === null || data.problem === "off") return null;
+  return <LoadedMini loading={world} data={data} />;
+}
+function LoadedMini(props: {
+  readonly loading: ReturnType<typeof loadWorld>;
+  readonly data: GlobeData;
+}) {
+  const world = use(props.loading);
+  const [restarts, setRestarts] = useState(0);
+  if (world === null) return null;
+  return <Mini key={restarts} world={world} data={props.data} restart={setRestarts} />;
+}
+function Mini(props: GlobeProps) {
+  const [isAsked, setIsAsked] = useState(false);
+  const [toggle] = useState(() => () => setIsAsked((asked) => !asked));
+  const { box, stage, news, engine } = useGlobeEngine(props, toggle);
+  const navigate = useNavigate();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  return (
+    <div
+      ref={box}
+      className="relative isolate size-full overflow-hidden text-foreground select-none"
+      onPointerLeave={(event) => {
+        // Un doigt « sort » dès qu'il se lève.
+        if (event.pointerType === "mouse") setIsAsked(false);
+      }}
+    >
+      <div ref={stage} className="absolute inset-0" />
+      <div
+        ref={news}
+        role="status"
+        className="pointer-events-none absolute inset-x-0 bottom-0 text-center text-2xs opacity-0 transition-opacity *:block *:truncate"
+      >
+        {engine ? <News engine={engine} /> : null}
+      </div>
+      <div
+        className={cn(
+          "absolute top-1 right-1 transition-opacity focus-within:opacity-100",
+          !isAsked && "pointer-events-none opacity-0",
+        )}
+      >
+        <FileSurfaceAction
+          label="Move the globe back to its panel"
+          onPress={() => {
+            if (isMobile) setOpenMobile(false);
+            void navigate({ to: "/globe" });
+          }}
+        >
+          <PanelLeftIcon className="size-3.5" />
+        </FileSurfaceAction>
+      </div>
     </div>
   );
 }

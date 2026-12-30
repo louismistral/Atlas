@@ -7,9 +7,14 @@ import { resolveStorage } from "../../lib/storage";
 import { atlasRequest } from "../request";
 import type { GlobeOptions } from "./engine";
 
-export const useGlobeOptions = create<GlobeOptions>()(
+interface GlobeSettings extends GlobeOptions {
+  /** Le globe est en petit dans la barre des sessions, pas dans une zone. */
+  readonly isInSidebar: boolean;
+}
+export const useGlobeOptions = create<GlobeSettings>()(
   persist(
-    (): GlobeOptions => ({
+    (): GlobeSettings => ({
+      isInSidebar: false,
       hiddenShops: [],
       measure: "revenue",
       isTotal: true,

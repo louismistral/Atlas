@@ -41,6 +41,7 @@ import {
   useFolderToOpen,
   useGraphStore,
 } from "../graph/graphStore";
+import { useGlobeOptions } from "../globe/globeStore";
 import { useAtlasNormalMode } from "../modes/AtlasModes";
 import {
   addRight,
@@ -99,6 +100,7 @@ interface Ctx {
   readonly activate: (leaf: LeafPane, refocus: boolean) => void;
   readonly addGraph: () => void;
   readonly addGlobe: () => void;
+  readonly shrinkGlobe: (leaf: LeafPane) => void;
   readonly openInGraph: (from: LeafPane, path: string, line?: number) => void;
   readonly addToChat: (link: string) => void;
   readonly close: (leaf: LeafPane) => void;
@@ -145,10 +147,16 @@ export function AtlasPanes(props: {
     const changed = lastRoute.current !== routeKey;
     lastRoute.current = routeKey;
     const shown = contentKey(active);
+    // [Atlas] A36 : le globe quitte la barre des sessions pour sa zone, à côté de ce qui est ouvert.
+    const wasInSidebar = changed && routeGlobe && useGlobeOptions.getState().isInSidebar;
+    if (wasInSidebar) useGlobeOptions.setState({ isInSidebar: false });
     if (routeKey === null || !(changed || shown === null) || shown === routeKey) return;
     // [Atlas] A36 : un seul globe ; déjà à l'écran, il reprend la main.
     const globe = routeGlobe && leaves(state.root).find((leaf) => leaf.globe);
-    save(globe ? { ...state, active: globe.id } : setLeaf(state, active.id, route));
+    if (globe) save({ ...state, active: globe.id });
+    else if (wasInSidebar && shown !== null)
+      save(addRight(state, { globe: true }, { split: newId(), leaf: newId() }));
+    else save(setLeaf(state, active.id, route));
   });
 
   // [Atlas] A35 : un graphe s'ouvre sur le dossier de la dernière session, sinon sur le dernier montré
@@ -160,7 +168,7 @@ export function AtlasPanes(props: {
     else if (routeGraph) useGraphStore.setState({ lastFolder: routeGraph });
   }, [routeThread, routeDraft, routeGraph]);
 
-  const open = (leaf: LeafPane | undefined) => {
+  const open = (leaf: PaneContent | undefined) => {
     if (leaf?.globe) {
       void navigate({ to: "/globe" });
       return;
@@ -198,6 +206,17 @@ export function AtlasPanes(props: {
     if (!leaves(state.root).some((leaf) => leaf.globe))
       save(addRight(state, { globe: true }, { split: newId(), leaf: newId() }));
     void navigate({ to: "/globe" });
+  };
+  const shrinkGlobe = (leaf: LeafPane) => {
+    useGlobeOptions.setState({ isInSidebar: true });
+    const next = closePane(state, leaf.id);
+    save(next);
+    const beside = leaves(next.root).find(({ id }) => id === next.active);
+    if (beside && !beside.globe && contentKey(beside) !== null) return open(beside);
+    // Il était seul, ou à côté d'une zone vide : la dernière session prend la place.
+    const { thread, draft } = useGraphStore.getState().lastSession;
+    if (thread === null && draft === null) void navigate({ to: "/" });
+    else open({ thread, ...(draft !== null && { draft }) });
   };
   // La session d'où l'on clique garde la main : on lit le fichier à côté sans la quitter.
   const openInGraph: Ctx["openInGraph"] = (from, path, line) => {
@@ -275,6 +294,7 @@ export function AtlasPanes(props: {
     activate,
     addGraph: openGraph,
     addGlobe: openGlobe,
+    shrinkGlobe,
     openInGraph,
     addToChat,
     close,
@@ -612,6 +632,7 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
             split,
             addGraph: ctx.addGraph,
             addGlobe: ctx.addGlobe,
+            shrinkGlobe: () => ctx.shrinkGlobe(leaf),
             openInGraph: (path, line) => ctx.openInGraph(leaf, path, line),
             addToChat: ctx.addToChat,
           }}

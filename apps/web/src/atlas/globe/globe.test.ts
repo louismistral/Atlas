@@ -169,5 +169,7 @@ describe("A36 : l'accès au globe", () => {
     for (const file of ["./GlobeSidebarRow.tsx", "../panes/paneActions.tsx"])
       expect(source(file)).toContain("useAtlasNormalMode()");
     expect(source("../panes/AtlasPanes.tsx")).toContain("!useAtlasNormalMode() && leaf.globe");
+    expect(source("../../components/sidebar/SidebarChrome.tsx")).toContain("<GlobeSquare />");
+    expect(source("./GlobeSquare.tsx")).toContain("useAtlasNormalMode()");
   });
 });

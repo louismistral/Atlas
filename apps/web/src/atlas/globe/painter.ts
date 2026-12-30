@@ -33,6 +33,8 @@ export interface Scene {
   /** La carte s'efface vers le haut : invisible au-dessus du premier, entière sous le second, en pixels. */
   readonly fade: readonly [from: number, to: number];
   readonly wave: Wave | null;
+  /** Le petit globe : une lueur plus courte, ronde, qui s'éteint avant le bord de sa place. */
+  readonly isMini: boolean;
 }
 export interface Texture<Data extends Uint8Array | Uint32Array> {
   readonly texture: WebGLTexture;
@@ -89,10 +91,11 @@ const SHADERS = {
   ball: [
     `in vec2 corner; out vec2 v;
 void main() { v = corner * uSize; gl_Position = vec4(corner * 2. + uCenter, 0., 1.); }`,
-    `in vec2 v; out vec4 color; uniform vec3 uInk;
+    `in vec2 v; out vec4 color; uniform vec3 uInk; uniform float uMini;
 void main() {
   float radius = uFocal / sqrt(uDistance * uDistance - 1.), r = length(v);
-  float halo = exp(-abs(r - radius) / (r > radius ? 16. + 30. * uWaveStrength : radius * .1));
+  float halo = exp(-abs(r - radius) / (r > radius ? (16. + 30. * uWaveStrength) * (1. - .5 * uMini) : radius * .1));
+  halo *= 1. - uMini * smoothstep(radius, min(uSize.x, uSize.y) * .5, r);
   float rim = 1. - smoothstep(.4, 1.6, abs(r - radius));
   color = vec4(mix(uInk, RED, uWaveStrength), 1.) * min(1., halo * (.1 + .5 * uWaveStrength) + rim * (.34 + .5 * uWaveStrength)) * uLight;
 }`,
@@ -426,6 +429,7 @@ export function createPainter(canvas: HTMLCanvasElement, world: World): Painter 
     // La boule passe sous les pays.
     uniform = use(ball);
     gl.uniform3f(uniform("uInk"), ...ink);
+    gl.uniform1f(uniform("uMini"), scene.isMini ? 1 : 0);
     gl.blendFunc(gl.ONE_MINUS_DST_ALPHA, gl.ONE);
     gl.bindVertexArray(ballLayout);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);

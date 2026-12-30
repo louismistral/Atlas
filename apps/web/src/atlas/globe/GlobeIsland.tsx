@@ -3,6 +3,7 @@
 import type { GlobeShop } from "@t3tools/contracts/atlas";
 import {
   MaximizeIcon,
+  PanelLeftIcon,
   PauseIcon,
   PlayIcon,
   RefreshCwIcon,
@@ -11,6 +12,7 @@ import {
   TriangleAlertIcon,
 } from "lucide-react";
 import { useMessages } from "gt-react";
+import { use } from "react";
 import { useStore } from "zustand";
 
 import { FileSurfaceAction } from "../../components/files/fileSurfaceChrome";
@@ -23,6 +25,7 @@ import { Toggle } from "../../components/ui/toggle";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { cn } from "../../lib/utils";
 import { SETTING, SettingValue } from "../graph/GraphIsland";
+import { PaneActionsContext } from "../panes/paneActions";
 import { Slider } from "../Slider";
 import { detailName, DETAILS, type GlobeEngine, HIGHEST_BAR } from "./engine";
 import { checkGlobe, useGlobeData, useGlobeOptions } from "./globeStore";
@@ -39,6 +42,7 @@ export function GlobeIsland({
 }) {
   const { isPlaying, detail, isAuto } = useStore(engine.view);
   const { hiddenShops, isSpinning } = useGlobeOptions();
+  const panes = use(PaneActionsContext);
   return (
     <div
       role="toolbar"
@@ -105,6 +109,11 @@ export function GlobeIsland({
       <FileSurfaceAction label="Show the whole globe" onPress={engine.home}>
         <MaximizeIcon className="size-3.5" />
       </FileSurfaceAction>
+      {panes ? (
+        <FileSurfaceAction label="Move the globe to the sidebar" onPress={panes.shrinkGlobe}>
+          <PanelLeftIcon className="size-3.5" />
+        </FileSurfaceAction>
+      ) : null}
     </div>
   );
 }

@@ -110,6 +110,10 @@ const TOP = 172;
 const BOTTOM = 52;
 /** De chaque côté au moins, pour l'échelle des couleurs. */
 const SIDE = 56;
+/** Le petit globe, en part de son carré : autour, la place des barres et de la lueur. */
+const MINI_RADIUS = 0.38;
+/** Plus haut, ses barres seraient coupées au bord. */
+const MINI_CEILING = 0.36;
 export const FULL_DATE: Intl.DateTimeFormatOptions = {
   weekday: "long",
   month: "long",
@@ -199,11 +203,21 @@ export function createEngine(
   },
   onRestored: () => void,
   onOpen: (url: string) => void,
+  /** Le petit globe de la barre des sessions : il tourne sous la main, et un clic ne fait que ça. */
+  onTap: (() => void) | null = null,
 ) {
+  const isMini = onTap !== null;
+  /** Ce qui se mesure en pixels s'affine avec lui. */
+  const thin = isMini ? 0.6 : 1;
   const { box, stage, ruler, news } = elements;
   const canvas = document.createElement("canvas");
   canvas.className = "absolute inset-0 size-full cursor-grab touch-none";
-  canvas.setAttribute("aria-label", "Globe of orders: drag to turn it, scroll to zoom");
+  canvas.setAttribute(
+    "aria-label",
+    isMini
+      ? "Globe of orders: drag to turn it"
+      : "Globe of orders: drag to turn it, scroll to zoom",
+  );
   const painter = createPainter(canvas, world);
   if (painter === null) return null;
   stage.append(canvas);
@@ -337,12 +351,13 @@ export function createEngine(
   };
   const radius = () => {
     const { width, height } = size;
+    if (isMini) return Math.min(width, height) * MINI_RADIUS;
     return Math.max(80, Math.min(width * 0.41, width / 2 - SIDE, (height - TOP - BOTTOM) * 0.44));
   };
   const lens = (grow = 1): Lens => ({
     ...size,
     focal: focalOf(radius()) * grow,
-    shift: (TOP - BOTTOM) / 2,
+    shift: isMini ? 0 : (TOP - BOTTOM) / 2,
   });
   const regionName = (order: Placed) => world.regions[order.region]!.name;
   const countryName = (region: number) => world.countries[world.regions[region]!.country]![1];
@@ -524,17 +539,17 @@ export function createEngine(
   const buildMarks = (t: number, grow: number, ink: Rgb) => {
     const marks: number[] = [];
     const line = (a: Vec, b: Vec, from: number[], to: number[], width: number, end = width) =>
-      marks.push(...a, ...b, ...from, ...to, width, end);
+      marks.push(...a, ...b, ...from, ...to, width * thin, end * thin);
     const shrink = Math.min(1.1, camera.alt / HOME.alt) ** 0.9;
     const lasts = life();
     /** Au-delà, un trait passerait derrière la caméra. */
-    const ceiling = 0.8 * camera.alt;
+    const ceiling = isMini ? MINI_CEILING : 0.8 * camera.alt;
     /** Sans baisse, chaque commande a sa hauteur. */
     const heightOf = (sum: number) =>
       lasts === Infinity
         ? Math.min(ceiling, sum * shrink * BAR_UNIT * (options?.barHeight ?? 1))
         : 0.4 * shrink * (sum / highestSum) ** 0.65;
-    const pixel = camera.alt / lens().focal;
+    const pixel = (camera.alt / lens().focal) * thin;
     /** Le sol autour d'un lieu : tant de pixels vers l'est, tant vers le nord. */
     const groundAt = (p: Vec) => {
       const east = unit(cross([0, 1, 0], p));
@@ -657,9 +672,11 @@ export function createEngine(
       news.style.opacity = "";
       return;
     }
+    news.style.opacity = "1";
+    // Sous le petit globe, l'étiquette a sa place fixe.
+    if (isMini) return;
     const at = toScreen(camera, lens(), scale(spike.at, 1 + spike.height));
     const { offsetWidth, offsetHeight } = news;
-    news.style.opacity = "1";
     // Caché derrière la Terre, le lieu se lit quand même, sous la règle.
     const x = at.isFront ? at.x + 12 : (size.width - offsetWidth) / 2;
     const y = at.isFront ? at.y - offsetHeight - 6 : TOP + 8;
@@ -779,13 +796,14 @@ export function createEngine(
       cells,
       isNear: zoom > 1.7,
       borders: [
-        [1.35, isDark ? 0.92 : 0.8],
-        [1, isDark ? 0.55 : 0.5],
-        [0.8, cells !== null ? 0.14 : detail === 1 ? 0.3 : 0.08 + 0.16 * near],
+        [1.35 * thin, isDark ? 0.92 : 0.8],
+        [thin, isDark ? 0.55 : 0.5],
+        [0.8 * thin, cells !== null ? 0.14 : detail === 1 ? 0.3 : 0.08 + 0.16 * near],
       ],
       marks: marksAt(t, intro.spikes, colors),
-      fade: [90 + clear * 75, 215 + clear * 55],
+      fade: isMini ? [-2, -1] : [90 + clear * 75, 215 + clear * 55],
       wave,
+      isMini,
     });
     if (clear !== shownClear) box.style.setProperty("--globe-near", String((shownClear = clear)));
     if (intro.ui !== shownUi) box.style.setProperty("--globe-ui", String((shownUi = intro.ui)));
@@ -911,7 +929,7 @@ export function createEngine(
   listen(canvas, ["pointermove"], (event) => {
     pointer = { x: event.offsetX, y: event.offsetY };
     if (held === null) {
-      hover(pointer);
+      if (!isMini) hover(pointer);
       return;
     }
     held.moved += Math.hypot(event.clientX - held.x, event.clientY - held.y);
@@ -930,12 +948,14 @@ export function createEngine(
   listen(canvas, ["pointerup", "pointercancel"], (event) => {
     if (held === null) return;
     const { x, y } = speedOf(held.trail, event.timeStamp);
-    const url = event.type === "pointerup" && held.moved <= CLICK_PX ? aim?.order.url : null;
+    const isClick = event.type === "pointerup" && held.moved <= CLICK_PX;
+    const url = isClick ? aim?.order.url : null;
     const step = degreesPerPixel();
     const speed = Math.hypot(x, y) * step;
     held = null;
     canvas.style.cursor = aim === null ? "" : "pointer";
     if (url) onOpen(url);
+    if (isClick) onTap?.();
     if (speed > 0.004 && !isStill)
       glide = {
         kind: "coast",
@@ -953,6 +973,7 @@ export function createEngine(
     wake();
   });
   listen(canvas, ["wheel"], (event) => {
+    if (isMini) return;
     event.preventDefault();
     skipIntro();
     // Un pincement du pavé tactile arrive comme une molette avec Ctrl, dix fois plus petite.

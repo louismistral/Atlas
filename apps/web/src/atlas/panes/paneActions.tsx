@@ -16,6 +16,8 @@ export const PaneActionsContext = createContext<{
   readonly split: (dir: "row" | "col") => void;
   readonly addGraph: () => void; // [Atlas] A35
   readonly addGlobe: () => void; // [Atlas] A36
+  /** [Atlas] A36 : ferme la zone du globe et le met en petit dans la barre des sessions. */
+  readonly shrinkGlobe: () => void;
   /** [Atlas] A35 : montre un fichier ou un dossier, par son chemin complet, dans le graphe ouvert ou un nouveau. */
   readonly openInGraph: (path: string, line?: number) => void;
   /** [Atlas] A35 : écrit un lien dans la saisie de la session affichée à côté, et y met le curseur. */

@@ -52,6 +52,7 @@ import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarUpdateArchitectureWarning, SidebarUpdatePill } from "./SidebarUpdatePill";
 import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { AtlasQuotaFooter } from "../../atlas/quota/AtlasQuotaFooter"; // [Atlas] A3
+import { GlobeSquare } from "../../atlas/globe/GlobeSquare"; // [Atlas] A36
 // [Atlas] A34 : boutons de mode à côté des flèches
 import { ATLAS_MODE_BUTTONS_WIDTH_CLASS, AtlasModeButtons } from "../../atlas/modes/AtlasModes";
 import { observeResize } from "~/lib/observeResize";
@@ -387,6 +388,8 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
 }) {
   return (
     <SidebarFooter className="@container">
+      {/* [Atlas] A36 : le globe en petit, quand on l'a mis là */}
+      <GlobeSquare />
       {/* [Atlas] A3 : quotas des comptes, toujours visibles */}
       <AtlasQuotaFooter />
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
