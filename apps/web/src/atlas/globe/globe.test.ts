@@ -16,6 +16,7 @@ import {
   sumsAt,
   toggleShop,
 } from "./orders";
+import { redden } from "./motion";
 import { onSphere } from "./world";
 import { buildWorld, type WorldFile } from "./worldBuild";
 
@@ -151,6 +152,13 @@ describe("A36 : les comptes", () => {
     expect(toggleShop(all, [], "b", true)).toEqual(["a", "c"]);
     expect(toggleShop(all, ["a", "c"], "b", true)).toEqual([]);
     expect(toggleShop(all, ["a", "c"], "b", false)).toEqual([]);
+  });
+});
+
+describe("A36 : une commande en direct", () => {
+  it("garde le globe rouge 15 s, puis s'estompe en 10 s", () => {
+    expect([1000, 15_000, 20_000].map((t) => redden(t)!.strength)).toEqual([1, 1, 0.5]);
+    expect(redden(25_000)).toBeNull();
   });
 });
 

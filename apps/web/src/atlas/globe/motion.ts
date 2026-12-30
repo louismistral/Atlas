@@ -29,6 +29,11 @@ export const STRIKE_MS = 900;
 const FLASH_MS = 20;
 const RISE_MS = 200;
 
+// L'onde rouge met ce temps à atteindre l'autre bout du globe. Durées du rouge et du fondu : choix de Louis.
+const WAVE_MS = 1500;
+const RED_MS = 15_000;
+const RED_FADE_MS = 10_000;
+
 // GIF vers 1,35 s : pic ≈ 1,6 rad/s. Durée de référence pour une rotation d'un radian.
 const TURN_MS = 1.5 / 0.0016;
 const MIN_TURN_MS = 200;
@@ -98,6 +103,18 @@ export function strike(t: number) {
       { radius: radius * RING_RATIO, alpha: INNER_ALPHA * dot },
       { radius, alpha: OUTER_ALPHA * dot },
     ],
+  };
+}
+
+/**
+ * Une commande en direct rougit le globe : `reach`, le front de l'onde en radians ; null, c'est fini.
+ * @param t Temps en ms depuis la commande.
+ */
+export function redden(t: number) {
+  if (t >= RED_MS + RED_FADE_MS) return null;
+  return {
+    reach: (t / WAVE_MS) * Math.PI,
+    strength: clamp(t / 90) * (1 - smooth((t - RED_MS) / RED_FADE_MS)),
   };
 }
 

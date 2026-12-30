@@ -19,7 +19,7 @@ import {
   zoomOf,
 } from "./camera";
 import { type Cell, cellOf, EDGE, FINENESS, putCell } from "./cells";
-import { arrive, ARRIVE_MS, coast, follow, strike, STRIKE_MS, turn } from "./motion";
+import { arrive, ARRIVE_MS, coast, follow, redden, strike, STRIKE_MS, turn } from "./motion";
 import {
   type Cluster,
   clusterOrders,
@@ -135,11 +135,10 @@ const CELL_PX = 40;
 const BAR_UNIT = 0.003;
 /** Un appui qui bouge moins est un clic. */
 const CLICK_PX = 4;
-/** L'onde rouge met ce temps à atteindre l'autre bout du globe, puis tout s'éteint ensemble. */
-const WAVE_MS = 1500;
-const WAVE_FADE_MS = 1300;
-const NEWS_MS = 5200;
-/** Commandes arrivées ensemble : les dernières seulement, une par une. */
+/** L'étiquette de la dernière commande, sauf si une autre arrive avant. */
+const NEWS_MS = 180_000;
+/** Commandes arrivées ensemble : les dernières seulement, une par une, à cet écart. */
+const NEXT_MS = 5200;
 const NEWS_AT_ONCE = 5;
 
 const clamp = (value: number, low: number, high: number) => Math.max(low, Math.min(high, value));
@@ -400,6 +399,7 @@ export function createEngine(
   };
   const startOf = (entry: GlobeData["days"][number]) => readDays([entry])[0]!.day;
 
+  const isFresh = (t: number) => arrival !== null && t - arrival.since < NEXT_MS;
   /** La commande suivante : le globe se tourne vers elle s'il est au repos, puis elle frappe. */
   const announce = (t: number) => {
     if (waiting.length === 0) return;
@@ -408,8 +408,7 @@ export function createEngine(
       select();
       return;
     }
-    if (arrival !== null || held !== null || glide !== null || t - (opened ?? t) < ARRIVE_MS)
-      return;
+    if (isFresh(t) || held !== null || glide !== null || t - (opened ?? t) < ARRIVE_MS) return;
     const [order, ...others] = waiting as [Placed, ...Placed[]];
     // De face, un trait n'est qu'un point : le globe place la commande un peu de côté, et l'Atlantique de l'autre.
     const front = rowsOf(camera)[2].reduce((sum, value, axis) => sum + value * order.p[axis]!, 0);
@@ -640,14 +639,8 @@ export function createEngine(
 
   const waveAt = (t: number) => {
     if (arrival === null || isStill) return null;
-    const since = t - arrival.since;
-    if (since >= WAVE_MS + WAVE_FADE_MS) return null;
-    const fade = clamp((since - WAVE_MS) / WAVE_FADE_MS, 0, 1);
-    return {
-      from: arrival.order.p,
-      reach: (since / WAVE_MS) * Math.PI,
-      strength: Math.min(1, since / 90) * (1 - fade * fade * (3 - 2 * fade)),
-    };
+    const red = redden(t - arrival.since);
+    return red && { from: arrival.order.p, ...red };
   };
 
   const placeNews = (t: number) => {
@@ -659,12 +652,17 @@ export function createEngine(
       return;
     }
     const spike = spikes.find((entry) => entry.orders.some(({ key }) => key === order.key));
-    const at = spike && toScreen(camera, lens(), scale(spike.at, 1 + spike.height));
+    // Date remontée avant la commande, ou boutique cachée.
+    if (!spike || order.day > day) {
+      news.style.opacity = "";
+      return;
+    }
+    const at = toScreen(camera, lens(), scale(spike.at, 1 + spike.height));
     const { offsetWidth, offsetHeight } = news;
     news.style.opacity = "1";
     // Caché derrière la Terre, le lieu se lit quand même, sous la règle.
-    const x = at?.isFront ? at.x + 12 : (size.width - offsetWidth) / 2;
-    const y = at?.isFront ? at.y - offsetHeight - 6 : TOP + 8;
+    const x = at.isFront ? at.x + 12 : (size.width - offsetWidth) / 2;
+    const y = at.isFront ? at.y - offsetHeight - 6 : TOP + 8;
     news.style.transform = `translate(${clamp(x, 4, size.width - offsetWidth - 4)}px, ${clamp(y, 4, size.height - 80)}px)`;
   };
 
@@ -737,7 +735,7 @@ export function createEngine(
       !held &&
       !glide &&
       pointer === null &&
-      !arrival &&
+      waveAt(t) === null &&
       zoomOf(camera) < 1.6 &&
       !isStill &&
       document.hasFocus();
@@ -769,6 +767,7 @@ export function createEngine(
     const clear = clamp((zoom - 1.15) * 4, 0, 1);
     const rows = rowsOf(camera);
     const { focal, shift } = lens(intro.scale);
+    const wave = waveAt(t);
     painter!.draw({
       ...size,
       rotation: ([0, 1, 2] as const).flatMap((axis) => rows.map((row) => row[axis])),
@@ -786,7 +785,7 @@ export function createEngine(
       ],
       marks: marksAt(t, intro.spikes, colors),
       fade: [90 + clear * 75, 215 + clear * 55],
-      wave: waveAt(t),
+      wave,
     });
     if (clear !== shownClear) box.style.setProperty("--globe-near", String((shownClear = clear)));
     if (intro.ui !== shownUi) box.style.setProperty("--globe-ui", String((shownUi = intro.ui)));
@@ -801,12 +800,14 @@ export function createEngine(
       dayGlide !== null ||
       glide !== null ||
       strikes.size > 0 ||
-      arrival !== null ||
+      isFresh(t) ||
       waiting.length > 0 ||
       camera.alt !== altGoal ||
       spikes.some(({ from }) => from !== null);
     if (isBusy) wake();
-    else if (isTurning && isShown) timer = setTimeout(wake, SPIN_FRAME_MS);
+    else if ((isTurning || wave !== null) && isShown) timer = setTimeout(wake, SPIN_FRAME_MS);
+    else if (arrival !== null)
+      timer = setTimeout(wake, Math.min(30_000, arrival.since + NEWS_MS - t + 1));
     else if (isLive) timer = setTimeout(wake, 30_000);
   }
 
