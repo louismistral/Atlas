@@ -253,14 +253,19 @@ function Mini(props: GlobeProps) {
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const showMenu = (event: MouseEvent) => {
     event.preventDefault();
+    const { isSoundOn } = useGlobeOptions.getState();
     void readLocalApi()
       ?.contextMenu.show(
-        [{ id: "panel", label: "Move the globe back to its panel" }],
+        [
+          { id: "panel", label: "Move the globe back to its panel" },
+          { id: "sound", label: isSoundOn ? "Mute new orders" : "Unmute new orders" },
+        ],
         { x: event.clientX, y: event.clientY },
         contextMenuSourceOf(event),
       )
       .then((clicked) => {
-        if (clicked === null) return;
+        if (clicked === "sound") useGlobeOptions.setState({ isSoundOn: !isSoundOn });
+        if (clicked !== "panel") return;
         if (isMobile) setOpenMobile(false);
         void navigate({ to: "/globe" });
       });

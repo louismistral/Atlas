@@ -19,6 +19,7 @@ export const useGlobeOptions = create<GlobeSettings>()(
       measure: "revenue",
       isTotal: true,
       isSpinning: true,
+      isSoundOn: true,
       isFading: true,
       fadeDays: 30,
       barHeight: 5,

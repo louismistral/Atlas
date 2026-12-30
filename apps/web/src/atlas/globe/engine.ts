@@ -61,6 +61,8 @@ export interface GlobeOptions {
   readonly measure: Measure;
   readonly isTotal: boolean;
   readonly isSpinning: boolean;
+  /** Une commande en direct sonne. */
+  readonly isSoundOn: boolean;
   /** Les barres redescendent en `fadeDays` jours ; sinon elles restent, et celles d'un même lieu s'additionnent. */
   readonly isFading: boolean;
   readonly fadeDays: number;
@@ -437,7 +439,7 @@ export function createEngine(
     waiting = others;
     select();
     if (options?.hiddenShops.includes(order.shop)) return;
-    if (!heard.has(order)) playOrderSound();
+    if (!heard.has(order) && options?.isSoundOn) playOrderSound();
     strikes.set(order, t);
     arrival = { order, since: t };
     view.setState({
@@ -1106,7 +1108,7 @@ export function createEngine(
       last = next;
       const missed = fresh.filter(({ shop }) => !options?.hiddenShops.includes(shop));
       if (document.hidden && isLive && !isPlaying && missed.length > 0) {
-        playOrderSound();
+        if (options?.isSoundOn) playOrderSound();
         for (const order of missed) heard.add(order);
       }
       const present = new Set(allOrders);

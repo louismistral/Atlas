@@ -10,6 +10,8 @@ import {
   Rotate3dIcon,
   SlidersHorizontalIcon,
   TriangleAlertIcon,
+  Volume2Icon,
+  VolumeXIcon,
 } from "lucide-react";
 import { useMessages } from "gt-react";
 import { use } from "react";
@@ -41,7 +43,7 @@ export function GlobeIsland({
   readonly shops: ReadonlyArray<GlobeShop>;
 }) {
   const { isPlaying, detail, isAuto } = useStore(engine.view);
-  const { hiddenShops, isSpinning } = useGlobeOptions();
+  const { hiddenShops, isSpinning, isSoundOn } = useGlobeOptions();
   const panes = use(PaneActionsContext);
   return (
     <div
@@ -104,6 +106,13 @@ export function GlobeIsland({
         onPress={() => useGlobeOptions.setState({ isSpinning: !isSpinning })}
       >
         <Rotate3dIcon className="size-3.5" />
+      </FileSurfaceAction>
+      <FileSurfaceAction
+        label="Sound for new orders"
+        pressed={isSoundOn}
+        onPress={() => useGlobeOptions.setState({ isSoundOn: !isSoundOn })}
+      >
+        {isSoundOn ? <Volume2Icon className="size-3.5" /> : <VolumeXIcon className="size-3.5" />}
       </FileSurfaceAction>
       <CheckButton />
       <FileSurfaceAction label="Show the whole globe" onPress={engine.home}>
