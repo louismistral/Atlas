@@ -14,7 +14,7 @@ import * as Atom from "effect/reactivity/Atom";
 import { useGT, plural, part } from "gt-react";
 import { use, useState, useSyncExternalStore } from "react";
 
-import { AtlasGpuRow } from "../../atlas/gpu/AtlasGpuRow"; // [Atlas] A40
+import { AtlasGpuRows, cpuTemperature, useHardware } from "../../atlas/hardware/AtlasHardware"; // [Atlas] A40
 import { formatBytes } from "../../lib/formatBytes";
 import { environmentHostPressureAtom, environmentPresentations } from "../../state/presentation";
 import { serverEnvironment } from "../../state/server";
@@ -169,6 +169,7 @@ export function ThreadDetailsMachineLoad({
       ? serverEnvironment.liveHostResources({ environmentId, input: {} })
       : IDLE_HOST_RESOURCES_ATOM,
   );
+  const hardware = useHardware(environmentId, pollingActive); // [Atlas] A40
   const pressure = useAtomValue(environmentHostPressureAtom, (pressures) =>
     pressures.get(environmentId),
   );
@@ -199,13 +200,15 @@ export function ThreadDetailsMachineLoad({
         <UsageRow
           label={gt({ context: "machine load row label" })`CPU`}
           fill={snapshot.cpuUtilization === null ? null : percentOf(snapshot.cpuUtilization)}
-          tone={cpuTone}
           muted
-          value={
-            snapshot.cpuUtilization === null
-              ? gt`Unavailable`
-              : `${percentOf(snapshot.cpuUtilization)}%`
-          }
+          {...cpuTemperature(hardware, {
+            // [Atlas] A40 : la température à côté de l'usage
+            tone: cpuTone,
+            value:
+              snapshot.cpuUtilization === null
+                ? gt`Unavailable`
+                : `${percentOf(snapshot.cpuUtilization)}%`,
+          })}
           tooltip={
             <span className="text-foreground">
               {cpuTone === null
@@ -220,8 +223,8 @@ export function ThreadDetailsMachineLoad({
             </span>
           }
         />
-        {/* [Atlas] A40 : usage et température de la carte graphique */}
-        <AtlasGpuRow environmentId={environmentId} active={pollingActive} />
+        {/* [Atlas] A40 : la carte graphique et sa mémoire */}
+        <AtlasGpuRows hardware={hardware} />
         <UsageRow
           label={gt({ context: "machine load row label" })`Memory`}
           fill={

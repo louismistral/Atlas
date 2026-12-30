@@ -281,7 +281,7 @@ import * as AtlasApiUsageRoute from "./atlas/apiUsage/route.ts"; // [Atlas] A32
 import * as AtlasGraphRoute from "./atlas/graph/route.ts"; // [Atlas] A35
 import * as AtlasGlobeRoute from "./atlas/globe/route.ts"; // [Atlas] A36
 import * as AtlasModelScoresRoute from "./atlas/modelScores/route.ts"; // [Atlas] A38
-import * as AtlasGpuRoute from "./atlas/gpu/route.ts"; // [Atlas] A40
+import * as AtlasHardwareRoute from "./atlas/hardware/route.ts"; // [Atlas] A40
 import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
@@ -1063,7 +1063,7 @@ const layerMakeRoutes = Layer.mergeAll(
     AtlasGraphRoute.layer, // [Atlas] A35 : graphe des fichiers
     AtlasGlobeRoute.layer, // [Atlas] A36 : globe des commandes
     AtlasModelScoresRoute.layer, // [Atlas] A38 : intelligence et prix des modèles
-    AtlasGpuRoute.layer, // [Atlas] A40 : usage et température de la carte graphique
+    AtlasHardwareRoute.layer, // [Atlas] A40 : carte graphique et température du processeur
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,

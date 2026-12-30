@@ -1,6 +1,7 @@
-// oxlint-disable effecttsgo/node-builtin-import -- un seul appel à un programme de NVIDIA, sans rien d'autre à gérer.
-// [Atlas] A40 : ce que la carte graphique NVIDIA dit d'elle. Une lecture coûte environ 0,1 s de processeur.
+// oxlint-disable effecttsgo/node-builtin-import -- un programme de NVIDIA et un canal de ce PC, sans rien d'autre à gérer.
+// [Atlas] A40 : la carte graphique NVIDIA et la température du processeur. Une lecture coûte environ 0,1 s de processeur.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeNet from "node:net";
 
 export interface Gpu {
   readonly name: string;
@@ -36,7 +37,7 @@ export function parseGpu(csv: string): Gpu | null {
   };
 }
 
-const ask = () =>
+const askGpu = () =>
   new Promise<Gpu | null>((resolve) => {
     NodeChildProcess.execFile(
       "nvidia-smi",
@@ -44,22 +45,37 @@ const ask = () =>
       { timeout: 4000, windowsHide: true },
       (error, output) => {
         // Pas de carte NVIDIA sur ce PC : ne plus demander.
-        if (error?.code === "ENOENT") last.at = Infinity;
+        if (error?.code === "ENOENT") hasGpu = false;
         resolve(error ? null : parseGpu(output));
       },
     );
   });
+let hasGpu = true;
 
-const last: { at: number; gpu: Promise<Gpu | null> } = {
-  at: -Infinity,
-  gpu: Promise.resolve(null),
+/** La température du processeur, en degrés Celsius, donnée par `atlas/cpu/AtlasCpu.cs` ; `null` s'il n'est pas installé. */
+export const askCpuTemperature = (pipe = "\\\\.\\pipe\\atlas-cpu") =>
+  new Promise<number | null>((resolve) => {
+    let answer = "";
+    const socket = NodeNet.connect(pipe);
+    socket.setTimeout(2000, () => socket.destroy());
+    socket.setEncoding("utf8").on("data", (text: string) => (answer += text));
+    socket.on("error", () => {});
+    socket.on("close", () => resolve(parseTemperature(answer)));
+  });
+
+export function parseTemperature(answer: string) {
+  const found = /^\{"temperature":(\d+(?:\.\d+)?)\}$/.exec(answer);
+  return found ? Number(found[1]) : null;
+}
+
+const read = async () => {
+  const [cpuTemperature, gpu] = await Promise.all([askCpuTemperature(), hasGpu ? askGpu() : null]);
+  return { cpuTemperature, gpu };
 };
+let last: { readonly at: number; readonly hardware: ReturnType<typeof read> } | undefined;
 
 /** Une seule lecture pour toutes les zones ouvertes. */
-export function readGpu(now: number) {
-  if (now - last.at > 4000) {
-    last.at = now;
-    last.gpu = ask();
-  }
-  return last.gpu;
+export function readHardware(now: number) {
+  if (!last || now - last.at > 4000) last = { at: now, hardware: read() };
+  return last.hardware;
 }
