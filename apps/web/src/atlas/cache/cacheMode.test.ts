@@ -51,6 +51,9 @@ it("le serveur suit le mode de la session et compacte 3 min avant", () => {
   expect(service).toContain('mode === "warm" ? 0 : 200_000');
   expect(service).toContain("atlasWarmTag(warmCount + 1)");
   expect(service).toContain("if (atlasWarmQuietHour(nowMs)) return;");
+  // Un mode choisi après la fin du tour, ou Atlas relancé : la minuterie est remise.
+  expect(service).toContain('event.type === "thread.tags-updated"');
+  expect(service).toContain("yield* projections.listActiveThreads()");
   expect(read("../../../../server/src/orchestration-v2/IdleCompaction.ts")).toContain(
     "const LEAD_MS = 3 * 60_000;",
   );

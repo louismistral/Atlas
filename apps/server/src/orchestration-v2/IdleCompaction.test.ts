@@ -595,6 +595,71 @@ describe("IdleCompactionService", () => {
     }),
   );
 
+  // [Atlas] A24 : la flamme remise après la fin du tour, ou Atlas relancé entre-temps, était ignorée
+  it.effect.each([
+    { label: "the mode is picked long after the run ended", restarted: false },
+    { label: "Atlas restarted since the run ended", restarted: true },
+  ])("keeps the cache warm when $label", ({ restarted }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      // Sous 200K, le mode compacter n'a laissé aucune minuterie.
+      const base = records({ usedTokens: 100_000, cacheExpiresInMs: 60 * MINUTE_MS });
+      const warmThread = { ...base.thread, tags: ["atlas:cache-warm"] };
+      const dispatched: Array<string> = [];
+      const runtimeLayer = makeIdleCompactionRuntime({
+        settings: {},
+        onDispatch: (commandId) => {
+          dispatched.push(commandId);
+        },
+      });
+      const settle = Effect.gen(function* () {
+        for (let index = 0; index < 200; index++) yield* Effect.yieldNow;
+      });
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const seed = restarted ? { ...base, thread: warmThread } : base;
+        yield* sink.write({ events: seedEventsFromRecords(seed, "warm") });
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        yield* settle;
+        if (!restarted) {
+          const pick = (id: string): OrchestrationV2DomainEvent => ({
+            id: EventId.make(id),
+            type: "thread.tags-updated",
+            threadId,
+            occurredAt: at(),
+            payload: warmThread,
+          });
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("warm-completed"),
+                type: "run.updated",
+                threadId,
+                runId,
+                occurredAt: at(),
+                payload: base.runs[0]!,
+              },
+            ],
+          });
+          yield* settle;
+          yield* TestClock.adjust(50 * MINUTE_MS);
+          yield* sink.write({ events: [pick("picked"), pick("picked-again")] });
+          yield* settle;
+          yield* TestClock.adjust(6 * MINUTE_MS);
+        } else yield* TestClock.adjust(56 * MINUTE_MS);
+        yield* settle;
+        expect(dispatched).toEqual([]);
+        yield* TestClock.adjust(MINUTE_MS);
+        yield* settle;
+      }).pipe(Effect.provide(runtimeLayer));
+      expect(dispatched).toEqual([
+        `server:atlas-warm-count:${threadId}:${runId}:atlas:warm-1`,
+        `server:atlas-warm:${threadId}:${runId}`,
+      ]);
+    }),
+  );
+
   it.effect("waits for a background copy still being prepared for the same provider thread", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);

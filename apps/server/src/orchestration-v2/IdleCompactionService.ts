@@ -39,7 +39,8 @@ function nextRunInThreadMs(task: ScheduledTask, threadId: ThreadId): number | nu
 /**
  * Sends `/compact` to an idle Claude thread shortly before its prompt cache expires, or right
  * away after a scheduled run when the next task to continue it runs after expiry (Codex's cache
- * never expires). Timers live in memory, so a restart skips compactions still waiting.
+ * never expires). Timers live in memory, so a restart skips compactions still waiting
+ * ([Atlas] A24: except the threads to keep warm).
  */
 export const make = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -269,6 +270,23 @@ export const make = Effect.gen(function* () {
       ),
   );
 
+  // [Atlas] A24 : la minuterie part à la fin d'un tour, selon le mode du moment. Choisir un mode après, ou
+  // relancer Atlas, la remet pour le dernier tour ; compactWhenDue relit tout, un tour en cours n'arme rien.
+  const watchLatestRun = Effect.fn("IdleCompactionService.watchLatestRun")(
+    function* (threadId: ThreadId) {
+      const { runs } = yield* projections.getThreadRecords(threadId, ["runs"], {
+        runStatuses: [],
+        includeLatestRun: true,
+      });
+      const run = runs.at(-1);
+      if (run !== undefined) yield* compactWhenDue(threadId, run);
+    },
+    (effect, threadId) =>
+      effect.pipe(
+        Effect.catch((cause) => Effect.logWarning("idle compaction skipped", { threadId, cause })),
+      ),
+  );
+
   const start = Effect.fn("IdleCompactionService.start")(function* () {
     // Keyed by thread: a newer completed run replaces the waiting timer.
     const timers = yield* FiberMap.make<ThreadId>();
@@ -276,7 +294,30 @@ export const make = Effect.gen(function* () {
       Stream.runForEach(orchestrator.streamReactorEvents("lifecycle"), (event) =>
         event.type === "run.updated" && event.payload.status === "completed"
           ? FiberMap.run(timers, event.threadId, compactWhenDue(event.threadId, event.payload))
-          : Effect.void,
+          : event.type === "thread.tags-updated" && atlasCacheMode(event.payload.tags) !== "off"
+            ? // [Atlas] A24 : une minuterie déjà en place relira le mode ; la remplacer couperait la relance
+              // en cours, qui pose elle-même un tag (le compteur).
+              FiberMap.run(timers, event.threadId, watchLatestRun(event.threadId), {
+                onlyIfMissing: true,
+              })
+            : Effect.void,
+      ),
+    );
+    // [Atlas] A24 : après un redémarrage, les sessions à garder chaudes dont le cache peut encore vivre (1 h)
+    yield* forkParked(
+      Effect.gen(function* () {
+        const hourAgo = DateTime.toEpochMillis(yield* DateTime.now) - 60 * 60_000;
+        for (const thread of yield* projections.listActiveThreads()) {
+          if (thread.settledAt !== null || DateTime.toEpochMillis(thread.updatedAt) < hourAgo)
+            continue;
+          const { tags } = yield* projections.getThread(thread.id);
+          if (atlasCacheMode(tags) !== "warm") continue;
+          yield* FiberMap.run(timers, thread.id, watchLatestRun(thread.id), {
+            onlyIfMissing: true,
+          });
+        }
+      }).pipe(
+        Effect.catch((cause) => Effect.logWarning("keep-warm timers not restored", { cause })),
       ),
     );
   });
