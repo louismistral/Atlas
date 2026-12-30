@@ -203,10 +203,9 @@ export function createEngine(
   },
   onRestored: () => void,
   onOpen: (url: string) => void,
-  /** Le petit globe de la barre des sessions : il tourne sous la main, et un clic ne fait que ça. */
-  onTap: (() => void) | null = null,
+  /** Le petit globe de la barre des sessions : il tourne sous la main, rien d'autre. */
+  isMini = false,
 ) {
-  const isMini = onTap !== null;
   /** Ce qui se mesure en pixels s'affine avec lui. */
   const thin = isMini ? 0.6 : 1;
   const { box, stage, ruler, news } = elements;
@@ -948,14 +947,12 @@ export function createEngine(
   listen(canvas, ["pointerup", "pointercancel"], (event) => {
     if (held === null) return;
     const { x, y } = speedOf(held.trail, event.timeStamp);
-    const isClick = event.type === "pointerup" && held.moved <= CLICK_PX;
-    const url = isClick ? aim?.order.url : null;
+    const url = event.type === "pointerup" && held.moved <= CLICK_PX ? aim?.order.url : null;
     const step = degreesPerPixel();
     const speed = Math.hypot(x, y) * step;
     held = null;
     canvas.style.cursor = aim === null ? "" : "pointer";
     if (url) onOpen(url);
-    if (isClick) onTap?.();
     if (speed > 0.004 && !isStill)
       glide = {
         kind: "coast",

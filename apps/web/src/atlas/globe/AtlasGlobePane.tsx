@@ -2,10 +2,11 @@
 // les textes et les boutons.
 import type { GlobeData } from "@t3tools/contracts/atlas";
 import { useNavigate } from "@tanstack/react-router";
-import { ExternalLinkIcon, GlobeIcon, PanelLeftIcon } from "lucide-react";
+import { ExternalLinkIcon, GlobeIcon } from "lucide-react";
 import {
   type CSSProperties,
   type Dispatch,
+  type MouseEvent,
   type SetStateAction,
   Suspense,
   use,
@@ -15,7 +16,6 @@ import {
 } from "react";
 import { useStore } from "zustand";
 
-import { FileSurfaceAction } from "../../components/files/fileSurfaceChrome";
 import { Button } from "../../components/ui/button";
 import { useSidebarMobile } from "../../components/ui/sidebar";
 import { Spinner } from "../../components/ui/spinner";
@@ -23,6 +23,7 @@ import { toastManager } from "../../components/ui/toast";
 import { ToggleGroup, ToggleGroupItem } from "../../components/ui/toggle-group";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../../components/WorkspaceBreadcrumb";
 import { WorkspacePageHeader } from "../../components/WorkspacePageHeader";
+import { contextMenuSourceOf } from "../../contextMenuSource";
 import { isElectron } from "../../env";
 import { useTheme } from "../../hooks/useTheme";
 import { cn } from "../../lib/utils";
@@ -142,8 +143,8 @@ interface GlobeProps {
   readonly data: GlobeData;
   readonly restart: Dispatch<SetStateAction<number>>;
 }
-/** Le moteur, le temps que le globe est à l'écran, et là où il dessine. `onTap` : voir `createEngine`. */
-function useGlobeEngine({ world, data, restart }: GlobeProps, onTap: (() => void) | null = null) {
+/** Le moteur, le temps que le globe est à l'écran, et là où il dessine. */
+function useGlobeEngine({ world, data, restart }: GlobeProps, isMini = false) {
   const box = useRef<HTMLDivElement>(null);
   const stage = useRef<HTMLDivElement>(null);
   const ruler = useRef<HTMLCanvasElement>(null);
@@ -164,11 +165,11 @@ function useGlobeEngine({ world, data, restart }: GlobeProps, onTap: (() => void
       },
       () => restart((count) => count + 1),
       openOrder,
-      onTap,
+      isMini,
     );
     setEngine(made);
     return () => made?.dispose();
-  }, [world, restart, onTap]);
+  }, [world, restart, isMini]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- donne au moteur les réglages
   useEffect(() => engine?.setOptions(options), [engine, options]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- donne au moteur les commandes
@@ -229,7 +230,7 @@ function Globe(props: GlobeProps) {
   );
 }
 
-/** Le globe seul, dans la barre des sessions. Un clic montre le bouton qui le rend à sa zone. */
+/** Le globe seul, dans la barre des sessions. Le clic droit le rend à sa zone. */
 export function MiniGlobe() {
   const { data } = useGlobeData();
   const [world] = useState(loadWorld);
@@ -247,43 +248,36 @@ function LoadedMini(props: {
   return <Mini key={restarts} world={world} data={props.data} restart={setRestarts} />;
 }
 function Mini(props: GlobeProps) {
-  const [isAsked, setIsAsked] = useState(false);
-  const [toggle] = useState(() => () => setIsAsked((asked) => !asked));
-  const { box, stage, news, engine } = useGlobeEngine(props, toggle);
+  const { box, stage, news, engine } = useGlobeEngine(props, true);
   const navigate = useNavigate();
   const { isMobile, setOpenMobile } = useSidebarMobile();
+  const showMenu = (event: MouseEvent) => {
+    event.preventDefault();
+    void readLocalApi()
+      ?.contextMenu.show(
+        [{ id: "panel", label: "Move the globe back to its panel" }],
+        { x: event.clientX, y: event.clientY },
+        contextMenuSourceOf(event),
+      )
+      .then((clicked) => {
+        if (clicked === null) return;
+        if (isMobile) setOpenMobile(false);
+        void navigate({ to: "/globe" });
+      });
+  };
   return (
     <div
       ref={box}
       className="relative isolate size-full overflow-hidden text-foreground select-none"
-      onPointerLeave={(event) => {
-        // Un doigt « sort » dès qu'il se lève.
-        if (event.pointerType === "mouse") setIsAsked(false);
-      }}
+      onContextMenu={showMenu}
     >
       <div ref={stage} className="absolute inset-0" />
       <div
         ref={news}
         role="status"
-        className="pointer-events-none absolute inset-x-0 bottom-0 text-center text-2xs opacity-0 transition-opacity *:block *:truncate"
+        className="pointer-events-none absolute inset-x-0 bottom-1 text-center text-2xs opacity-0 transition-opacity *:block *:truncate"
       >
         {engine ? <News engine={engine} /> : null}
-      </div>
-      <div
-        className={cn(
-          "absolute top-1 right-1 transition-opacity focus-within:opacity-100",
-          !isAsked && "pointer-events-none opacity-0",
-        )}
-      >
-        <FileSurfaceAction
-          label="Move the globe back to its panel"
-          onPress={() => {
-            if (isMobile) setOpenMobile(false);
-            void navigate({ to: "/globe" });
-          }}
-        >
-          <PanelLeftIcon className="size-3.5" />
-        </FileSurfaceAction>
       </div>
     </div>
   );
