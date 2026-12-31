@@ -361,11 +361,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           // [Atlas] A41 : ce que la session a chargé depuis son dernier compactage
           plugins:
             visible.plugins && !props.draftId ? (
-              <AtlasLoaded kind="plugins" threadRef={activeThreadRef} />
+              <AtlasLoaded kind="plugins" threadRef={activeThreadRef} cwd={props.gitCwd} />
             ) : null,
           skills:
             visible.skills && !props.draftId ? (
-              <AtlasLoaded kind="skills" threadRef={activeThreadRef} />
+              <AtlasLoaded kind="skills" threadRef={activeThreadRef} cwd={props.gitCwd} />
             ) : null,
         };
         return (

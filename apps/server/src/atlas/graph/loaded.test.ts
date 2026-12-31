@@ -83,4 +83,9 @@ it("les deux listes sont branchées dans le détail de session", () => {
   const source = NodeFS.readFileSync(new URL(panel, import.meta.url), "utf8");
   expect(source).toContain('<AtlasLoaded kind="plugins"');
   expect(source).toContain('<AtlasLoaded kind="skills"');
+  const list = NodeFS.readFileSync(
+    new URL("../../../../web/src/atlas/loaded/AtlasLoaded.tsx", import.meta.url),
+    "utf8",
+  );
+  expect(list).toContain(".openFile(threadRef");
 });
