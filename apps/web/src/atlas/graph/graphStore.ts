@@ -313,19 +313,26 @@ export async function followGraph(root: string, signal: AbortSignal) {
 
 const LOOK_AGAIN_MS = 2_000;
 /** Donne ce que la session a lu, puis de nouveau à chaque lecture de plus, jusqu'à `signal`. */
-export async function followThread(
+export const followThread = (
   id: string,
   signal: AbortSignal,
   onRead: (entries: ReadonlyArray<GraphThreadEntry>) => void,
+) => followRoute("/api/atlas/graph/thread", id, signal, onRead);
+/** Redemande à une route ce qu'elle sait d'une session ; `onRead` ne reçoit que ce qui a changé. */
+export async function followRoute<Answer>(
+  route: string,
+  id: string,
+  signal: AbortSignal,
+  onRead: (answer: Answer) => void,
 ) {
   let known = "";
   while (!signal.aborted) {
     try {
-      const response = await atlasRequest("/api/atlas/graph/thread", { id, known }, { signal });
+      const response = await atlasRequest(route, { id, known }, { signal });
       if (response.status === 200) {
-        const entries = (await response.json()) as ReadonlyArray<GraphThreadEntry>;
+        const answer = (await response.json()) as Answer;
         known = response.headers.get("etag") ?? "";
-        if (!signal.aborted) onRead(entries);
+        if (!signal.aborted) onRead(answer);
       }
     } catch {
       // Le serveur ne répond pas : on redemande.

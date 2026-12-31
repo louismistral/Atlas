@@ -26,6 +26,7 @@ import {
   followClaude,
   followItems,
   type KeptItem,
+  loadedNow,
   type ThreadReads,
 } from "./reads.ts";
 import { listRoots, scanFolder } from "./scan.ts";
@@ -127,7 +128,7 @@ interface Followed extends ThreadReads {
 }
 /** Par conversation, les dernières regardées : reprendre au milieu ne coûte rien, relire tout prend des secondes. */
 const followed = new Map<string, Followed>();
-const MAX_FOLLOWED = 6;
+const MAX_FOLLOWED = 12;
 let lastFollowed = 0;
 function follow(key: string, start: () => ThreadReads) {
   const known = followed.get(key);
@@ -225,6 +226,23 @@ const threadRoute = HttpRouter.add(
   }),
 );
 
+/** [Atlas] A41 : les plugins et les skills chargés, pour le détail de session ; 204 quand rien n'a changé. */
+const loadedRoute = HttpRouter.add(
+  "GET",
+  "/api/atlas/graph/loaded",
+  Effect.gen(function* () {
+    yield* authenticateRawRouteWithScope(AuthFilesystemReadScope);
+    const threadId = yield* searchParam("id");
+    const known = yield* searchParam("known");
+    const found = yield* readThread(threadId).pipe(Effect.orElseSucceed(() => null));
+    const body = toJson(loadedNow(found ?? { entries: [], plugins: new Set() }));
+    const etag = `"${NodeCrypto.hash("sha1", body)}"`;
+    return matchesIfNoneMatch(known, etag)
+      ? HttpServerResponse.empty({ status: 204 })
+      : HttpServerResponse.text(body, { contentType: "application/json", headers: { etag } });
+  }),
+);
+
 async function openOutside(path: string) {
   const target = await NodeFSP.realpath(path);
   if (!graphOpensOutside(NodePath.basename(target)) || !(await NodeFSP.stat(target)).isFile())
@@ -259,5 +277,6 @@ export const layer = Layer.mergeAll(
   changesRoute,
   linkRoute,
   threadRoute,
+  loadedRoute,
   openRoute,
 );

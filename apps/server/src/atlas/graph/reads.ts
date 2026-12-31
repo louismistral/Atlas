@@ -6,7 +6,12 @@ import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { type GraphRead, type GraphThreadEntry, graphTokens } from "@t3tools/contracts/atlas";
+import {
+  type GraphRead,
+  type GraphThreadEntry,
+  graphTokens,
+  type LoadedContext,
+} from "@t3tools/contracts/atlas";
 
 import { findShellReads, type ShellRead } from "./shellReads.ts";
 
@@ -153,6 +158,7 @@ interface TranscriptLine {
     readonly snippet?: string;
     readonly files?: ReadonlyArray<LoadedFile>;
     readonly skills?: ReadonlyArray<LoadedFile>;
+    readonly names?: ReadonlyArray<string>;
     readonly content?: string | (LoadedFile & { readonly file?: ReadFile });
   };
 }
@@ -206,15 +212,33 @@ async function readByTool(input: Block["input"], at: number, line: TranscriptLin
 /** Suit une session : chaque appel de `update` ajoute ce qui est arrivé depuis le précédent. */
 export interface ThreadReads {
   readonly entries: ReadonlyArray<GraphThreadEntry>;
+  /** [Atlas] A41 : depuis le dernier compactage, les plugins dont l'agent a reçu les skills. */
+  readonly plugins: ReadonlySet<string>;
   readonly update: () => Promise<void>;
+}
+
+const SKILL_FILE = /\/SKILL\.md$/i;
+/** [Atlas] A41 : un `SKILL.md` compte quel que soit le moyen, s'il est entré en entier ou presque. */
+export function loadedNow({
+  entries,
+  plugins,
+}: Pick<ThreadReads, "entries" | "plugins">): LoadedContext {
+  const start = entries.findLastIndex((entry) => !("path" in entry)) + 1;
+  const skills = new Set<string>();
+  for (const entry of entries.slice(start))
+    if ("path" in entry && SKILL_FILE.test(entry.path) && entry.tokens >= entry.full * 0.7)
+      skills.add(entry.path);
+  return { plugins: [...plugins], skills: [...skills] };
 }
 
 /** Ajoute des lectures ; un fichier chargé d'office deux fois sans changer n'est là qu'une fois. */
 function createEntries() {
   const entries: GraphThreadEntry[] = [];
+  const plugins = new Set<string>();
   let loaded = new Map<string, number>();
   return {
     entries,
+    plugins,
     add: (reads: ReadonlyArray<GraphRead>) => {
       for (const read of reads) if (read.tokens > 0) entries.push(read);
     },
@@ -228,6 +252,7 @@ function createEntries() {
     },
     compact: (at: number, before = 0, after = 0) => {
       loaded = new Map();
+      plugins.clear();
       entries.push({ at, before, after });
     },
   };
@@ -244,7 +269,7 @@ const USEFUL = [
 ];
 
 export function followClaude(file: string): ThreadReads {
-  const { entries, add, load, compact } = createEntries();
+  const { entries, plugins, add, load, compact } = createEntries();
   const asked = new Map<string, { readonly name: string; readonly input: Block["input"] }>();
   let offset = 0;
 
@@ -258,6 +283,12 @@ export function followClaude(file: string): ThreadReads {
       for (const { path, content: text } of attachment.files ?? []) load(path, text, at);
     if (type === "invoked_skills")
       for (const { content: text } of attachment.skills ?? []) loadSkill(text ?? "", at);
+    // Un skill de plugin s'annonce `plugin:skill` ; `dossier/sous-dossier:skill` est celui d'un dossier.
+    if (type === "skill_listing")
+      for (const name of attachment.names ?? []) {
+        const plugin = /^([^/:]+):/.exec(name)?.[1];
+        if (plugin !== undefined) plugins.add(plugin);
+      }
     if (typeof content === "string" || content === undefined) return;
     if (type === "nested_memory") load(content.path ?? attachment.path, content.content, at);
     const { file: named } = content;
@@ -297,6 +328,7 @@ export function followClaude(file: string): ThreadReads {
 
   return {
     entries,
+    plugins,
     update: async () => {
       const { size } = await NodeFSP.stat(file);
       if (size <= offset) return;
@@ -352,10 +384,11 @@ export function followItems(
   /** Les commandes terminées et les compactages, dans l'ordre, sans ceux déjà vus. */
   readNew: (seen: ReadonlySet<string>) => Promise<ReadonlyArray<KeptItem>>,
 ): ThreadReads {
-  const { entries, add, compact } = createEntries();
+  const { entries, plugins, add, compact } = createEntries();
   const seen = new Set<string>();
   return {
     entries,
+    plugins,
     update: async () => {
       for (const item of await readNew(seen)) {
         seen.add(item.id);

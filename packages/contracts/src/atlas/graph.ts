@@ -98,6 +98,12 @@ export interface GraphCompaction {
 }
 /** Dans l'ordre où c'est arrivé. */
 export type GraphThreadEntry = GraphRead | GraphCompaction;
+/** [Atlas] A41 : ce que la session a sous les yeux depuis son dernier compactage, dans l'ordre d'arrivée. */
+export interface LoadedContext {
+  readonly plugins: ReadonlyArray<string>;
+  /** Le chemin complet de chaque `SKILL.md` entré, avec `/`. */
+  readonly skills: ReadonlyArray<string>;
+}
 
 /** Un dossier mère, ou celui d'un projet rangé ailleurs, et ses sous-dossiers à proposer. */
 export interface GraphRoot {

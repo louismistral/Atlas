@@ -17,6 +17,7 @@ import { useState, type ComponentProps, type ReactNode } from "react";
 import { ThreadDetailsCard } from "./ThreadDetailsCard";
 import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
+import { AtlasLoaded } from "../../atlas/loaded/AtlasLoaded"; // [Atlas] A41
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
@@ -357,6 +358,15 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           machineLoad: visible.machineLoad ? (
             <ThreadDetailsMachineLoad environmentId={props.environmentId} />
           ) : null,
+          // [Atlas] A41 : ce que la session a chargé depuis son dernier compactage
+          plugins:
+            visible.plugins && !props.draftId ? (
+              <AtlasLoaded kind="plugins" threadRef={activeThreadRef} />
+            ) : null,
+          skills:
+            visible.skills && !props.draftId ? (
+              <AtlasLoaded kind="skills" threadRef={activeThreadRef} />
+            ) : null,
         };
         return (
           <>

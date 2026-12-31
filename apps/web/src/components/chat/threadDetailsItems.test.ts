@@ -64,6 +64,8 @@ describe("thread details items", () => {
       "usage",
       "context",
       "machineLoad",
+      "plugins", // [Atlas] A41
+      "skills",
       "environment",
       "workspace",
       "openIn",
