@@ -4,3 +4,4 @@ export * from "./cacheMode.ts"; // [Atlas] A24 : compacter / rien / garder chaud
 export * from "./graph.ts"; // [Atlas] A35 : graphe des fichiers
 export * from "./globe.ts"; // [Atlas] A36 : globe des commandes
 export * from "./modelScores.ts"; // [Atlas] A38 : intelligence et prix des modèles
+export * from "./scheduled.ts"; // [Atlas] A42 : barre des tâches planifiées

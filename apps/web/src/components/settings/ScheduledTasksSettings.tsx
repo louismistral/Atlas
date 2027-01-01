@@ -1686,7 +1686,8 @@ function ScheduledTaskDestination({
   );
 }
 
-function ScheduledTaskEditorForm({
+// [Atlas] A42 : exporté pour le panneau central des tâches planifiées
+export function ScheduledTaskEditorForm({
   initialEnvironmentId,
   task,
   template,

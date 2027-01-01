@@ -1,11 +1,12 @@
 // [Atlas] A16 : fin de ligne de la barre Atlas : mini barre du cache, temps, icône d'état (ou cache chaud).
 import { atlasWarmCount } from "@t3tools/contracts/atlas";
-import { FlameIcon } from "lucide-react";
+import { ClockIcon, FlameIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
 import type { SidebarThreadSummary } from "../../types";
 import { atlasThreadCacheTtlMs, atlasThreadCacheLeftMs } from "../cache/threadCache";
+import { useIsScheduledRun } from "../scheduled/store"; // [Atlas] A42
 
 export function AtlasRowTail(props: {
   thread: SidebarThreadSummary;
@@ -18,6 +19,7 @@ export function AtlasRowTail(props: {
   const left = atlasThreadCacheLeftMs(props.thread, Date.parse(`${nowMinute}:00Z`));
   const ttl = atlasThreadCacheTtlMs(props.thread);
   const minutes = Math.ceil(left / 60_000);
+  const isScheduled = useIsScheduledRun(props.thread.id);
   return (
     <span data-atlas="A16" className="inline-flex items-center gap-1.5 text-xs">
       {left > 0 ? (
@@ -35,6 +37,10 @@ export function AtlasRowTail(props: {
             style={{ width: `${(left / ttl) * 100}%` }}
           />
         </span>
+      ) : null}
+      {/* [Atlas] A42 : lancée par une tâche planifiée */}
+      {isScheduled ? (
+        <ClockIcon role="img" aria-label="Started by a scheduled task" className="size-3" />
       ) : null}
       {props.time}
       <span

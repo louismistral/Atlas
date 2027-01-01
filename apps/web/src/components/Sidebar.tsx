@@ -328,6 +328,8 @@ import { atlasVisibleThreads } from "../atlas/modes/modes";
 // [Atlas] A35 : la ligne du graphe
 import { GraphSidebarRow } from "../atlas/graph/GraphSidebarRow";
 import { GlobeSidebarRow } from "../atlas/globe/GlobeSidebarRow"; // [Atlas] A36
+import { ScheduledBarButton } from "../atlas/scheduled/ScheduledBar"; // [Atlas] A42
+import { useWithoutScheduledRuns } from "../atlas/scheduled/store"; // [Atlas] A42
 
 declare module "@tanstack/react-router" {
   interface HistoryState {
@@ -1257,10 +1259,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const isSearchingThreads = threadSearchQuery.trim().length > 0;
   const showRecentSearches = searchFocused && !isSearchingThreads && recentSearches.length > 0;
   const showThreadList = !isSearchingThreads && !showRecentSearches;
-  const allThreads = atlasVisibleThreads(
-    useQuietThreadShells(isSearchingThreads),
-    atlasHiddenProjects,
-  ); // [Atlas] A34 : sessions des projets cachés
+  // [Atlas] A42 : les sessions des tâches récurrentes sont sous leur tâche, dans la barre des tâches planifiées
+  const allThreads = useWithoutScheduledRuns(
+    atlasVisibleThreads(useQuietThreadShells(isSearchingThreads), atlasHiddenProjects), // [Atlas] A34 : sessions des projets cachés
+    isSearchingThreads,
+  );
   const threads =
     excludedEnvironmentIds.size === 0
       ? allThreads
@@ -3860,8 +3863,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             <SidebarThreadHeader
               hasProjects={projects.length > 0 || excludedIds.length > 0}
               atlasGroupMenu={
-                // [Atlas] A16 : bouton Groupe à gauche du filtre
-                <AtlasGroupMenu value={atlasSidebar.groupBy} onChange={atlasSidebar.setGroupBy} />
+                // [Atlas] A16 : bouton Groupe à gauche du filtre ; A42 : l'horloge des tâches planifiées
+                <>
+                  <ScheduledBarButton />
+                  <AtlasGroupMenu value={atlasSidebar.groupBy} onChange={atlasSidebar.setGroupBy} />
+                </>
               }
               projectScope={
                 <SidebarProjectScopeMenu

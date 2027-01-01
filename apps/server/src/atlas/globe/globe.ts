@@ -64,6 +64,8 @@ export interface GlobeDeps {
   readonly locate: (addresses: ReadonlyArray<Address>) => Promise<ReadonlyArray<Place | null>>;
   readonly save: (state: GlobeState) => Promise<void>;
   readonly now: () => number;
+  /** Une commande vient d'être payée (A42 : des tâches planifiées l'attendent). */
+  readonly onOrder?: () => void;
 }
 
 const dayOf = (now: number) => new Date(now).toISOString().slice(0, 10);
@@ -193,9 +195,15 @@ export function createGlobe(initial: GlobeState, deps: GlobeDeps) {
   const check = (isAsked: boolean) =>
     isAsked || isDue(state, deps.now()) ? start(isAsked) : running;
   /** Etsy prévient Tracklog de chaque commande payée : s'il y a du nouveau, relit sans attendre l'heure. */
+  let heardAt = initial.alertAt;
   const listen = async () => {
     const answer = (await deps.ask({ alerts: true })) as Alerts;
     const { at } = answer;
+    // Même quand le globe a épuisé ses appels du jour.
+    if (typeof at === "number" && at !== heardAt) {
+      heardAt = at;
+      deps.onOrder?.();
+    }
     if (typeof at === "number" && at !== state.alertAt && !isOverLimit(state, deps.now())) {
       state = { ...state, alertAt: at };
       // Une lecture déjà partie a pu passer avant la commande.

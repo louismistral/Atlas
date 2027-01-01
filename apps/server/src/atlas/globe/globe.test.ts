@@ -31,11 +31,13 @@ function setup(ids: ReadonlyArray<string> = ["shop"]) {
     asked: [] as Array<Readonly<Record<string, unknown>>>,
     located: 0,
     alertAt: null as number | null,
+    announced: 0,
     saved: EMPTY_STATE as GlobeState,
   };
   const days: ReadonlyArray<GlobeDay> = [["shop", "2026-12-25", 1, 12, 5]];
   const globe = createGlobe(EMPTY_STATE, {
     now: () => world.now,
+    onOrder: () => void (world.announced += 1),
     save: async (state) => void (world.saved = state),
     locate: async (addresses) => {
       world.located += addresses.length;
@@ -123,6 +125,8 @@ describe("alertes d'Etsy", () => {
     expect(world.saved.alertAt).toBe(world.alertAt);
     world.asked = [];
     await globe.listen();
+    // [Atlas] A42 : les tâches planifiées l'apprennent une fois.
+    expect(world.announced).toBe(1);
     expect(globe.check(false)).toBeNull();
     expect(world.asked).toEqual([{ alerts: true }]);
   });

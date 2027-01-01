@@ -29,9 +29,11 @@ import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 export function AppRouteModal({
   label,
   actionsRef,
+  keepsOnOutsideClick = false, // [Atlas] A42
   children,
 }: {
   label: string;
+  keepsOnOutsideClick?: boolean; // [Atlas] A42 : un formulaire pas enregistré ne se perd pas d'un clic à côté
   actionsRef?: RefObject<DialogPrimitive.Root.Actions | null>;
   children: ReactNode;
 }) {
@@ -133,7 +135,13 @@ export function AppRouteModal({
             if (event.target !== event.currentTarget) backdropPressRef.current = false;
           }}
           onClick={(event) => {
-            if (backdropPressRef.current && event.target === event.currentTarget) setOpen(false);
+            // [Atlas] A42 : sauf pour un formulaire
+            if (
+              !keepsOnOutsideClick &&
+              backdropPressRef.current &&
+              event.target === event.currentTarget
+            )
+              setOpen(false);
             backdropPressRef.current = false;
           }}
         >

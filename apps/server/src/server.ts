@@ -282,6 +282,7 @@ import * as AtlasGraphRoute from "./atlas/graph/route.ts"; // [Atlas] A35
 import * as AtlasGlobeRoute from "./atlas/globe/route.ts"; // [Atlas] A36
 import * as AtlasModelScoresRoute from "./atlas/modelScores/route.ts"; // [Atlas] A38
 import * as AtlasHardwareRoute from "./atlas/hardware/route.ts"; // [Atlas] A40
+import * as AtlasScheduledRoute from "./atlas/scheduled/route.ts"; // [Atlas] A42
 import * as ThreadPullRequestService from "./orchestration-v2/ThreadPullRequestService.ts";
 import * as ThreadIssueService from "./orchestration-v2/ThreadIssueService.ts";
 import * as RunFinalizationService from "./orchestration-v2/RunFinalizationService.ts";
@@ -1064,6 +1065,7 @@ const layerMakeRoutes = Layer.mergeAll(
     AtlasGlobeRoute.layer, // [Atlas] A36 : globe des commandes
     AtlasModelScoresRoute.layer, // [Atlas] A38 : intelligence et prix des modèles
     AtlasHardwareRoute.layer, // [Atlas] A40 : carte graphique et température du processeur
+    AtlasScheduledRoute.layer, // [Atlas] A42 : barre des tâches planifiées
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
     GuestHttp.layer,

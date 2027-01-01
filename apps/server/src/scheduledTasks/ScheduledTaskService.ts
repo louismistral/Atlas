@@ -100,6 +100,8 @@ import {
   renderWebhookPrompt,
   type WebhookRequest,
 } from "./webhookTemplate.ts";
+import * as AtlasScheduled from "../atlas/scheduled/options.ts"; // [Atlas] A42
+import * as ServerConfig from "../config.ts"; // [Atlas] A42
 import {
   acceptWebhookDedupe,
   acceptImmediateWebhookDedupe,
@@ -594,6 +596,10 @@ export const layer = Layer.effect(
     const readWebhookOrigin = yield* ScheduledTaskWebhookOrigin;
     const managedPolicy = yield* ManagedPolicy.ManagedPolicy;
     const processRunner = yield* Effect.serviceOption(ProcessRunner.ProcessRunner);
+    // [Atlas] A42 : dossier des options d'Atlas (rattrapage, commande Etsy)
+    const atlasDir = yield* Effect.serviceOption(ServerConfig.ServerConfig).pipe(
+      Effect.map(Option.match({ onNone: () => "", onSome: (config) => config.stateDir })),
+    );
     // Scratch, and a plain folder holding no repository, cannot hold a worktree; a plain
     // folder that holds repositories gets a task folder, as a hand-started thread does.
     // Checked at fire time too: rows saved before this fallback, or whose folder has
@@ -2037,6 +2043,16 @@ export const layer = Layer.effect(
           // Lists carry the zone's name, also when no slot moved.
           if (previousZone !== null && previousZone !== zone) yield* notifyChanged;
         }
+        // [Atlas] A42 : une commande payée avance ces tâches à maintenant ; leur script de contrôle décide ensuite
+        const atlasOrderTasks = AtlasScheduled.takeOrderTasks(atlasDir);
+        if (atlasOrderTasks.length > 0) {
+          yield* sql`
+            UPDATE scheduled_tasks SET next_run_at = ${iso(now)}, updated_at = ${iso(now)}
+            WHERE task_id IN ${sql.in(atlasOrderTasks)} AND enabled = 1 AND last_run_status <> 'running'
+              AND next_run_at > ${iso(now)} AND json_extract(schedule_json, '$.type') <> 'once'
+          `.pipe(Effect.mapError((cause) => taskError("Could not start order tasks.", { cause })));
+          yield* notifyChanged;
+        }
         if (yield* dueTasks.isIdle(nowMs)) return;
         const readVersion = yield* dueTasks.version;
         const [next] = yield* sql<{ next_run_at: string | null }>`
@@ -2061,6 +2077,7 @@ export const layer = Layer.effect(
         const tasks = yield* listDueTasks(now).pipe(
           Effect.mapError((cause) => taskError("Could not list schedule tasks.", { cause })),
         );
+        const atlasOptions = AtlasScheduled.readOptions(atlasDir); // [Atlas] A42
         const due = tasks.flatMap((task) =>
           task.nextRunAt === null ? [] : [{ task, dueAt: DateTime.makeUnsafe(task.nextRunAt) }],
         );
@@ -2069,9 +2086,17 @@ export const layer = Layer.effect(
           ({ task, dueAt }) =>
             Effect.suspend(() => {
               // A missed slot does not skip a later one the server is back in time for.
-              const slot = isMissedFixedTimeRun(task.schedule, dueAt, now)
+              const t3Slot = isMissedFixedTimeRun(task.schedule, dueAt, now)
                 ? currentFixedTimeSlot(task.schedule, now)
                 : dueAt;
+              // [Atlas] A42 : un passage manqué se rattrape, sauf si la tâche l'a coupé
+              const slot = AtlasScheduled.slotToRun({
+                options: atlasOptions,
+                task,
+                dueAt,
+                lateMs: nowMs - DateTime.toEpochMillis(dueAt),
+                t3Slot,
+              });
               return slot === null
                 ? rescheduleMissedRun(
                     task,

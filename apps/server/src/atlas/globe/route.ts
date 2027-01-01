@@ -16,6 +16,7 @@ import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as ServerConfig from "../../config.ts";
 import { authenticateRawRouteWithScope } from "../../http.ts";
 import { requestUrl } from "../../requestUrl.ts";
+import { announceOrder } from "../scheduled/options.ts";
 import { createGlobe, EMPTY_STATE, type GlobeState } from "./globe.ts";
 import { createEar } from "./live.ts";
 import { locate } from "./places.ts";
@@ -47,6 +48,7 @@ async function open(dir: string) {
     .catch(() => EMPTY_STATE);
   const globe = createGlobe(saved, {
     now: () => Date.now(),
+    onOrder: announceOrder,
     locate: (addresses) => locate(NodePath.join(dir, "postal codes"), addresses),
     save: async (state) => {
       await NodeFSP.mkdir(dir, { recursive: true });
@@ -73,8 +75,17 @@ async function open(dir: string) {
 /** Le panneau attend sa réponse jusqu'à ce qu'une lecture commence : une alerte s'y voit tout de suite. */
 const HOLD_MS = 25_000;
 let opened: ReturnType<typeof open> | null = null;
+const globeDir = (stateDir: string) => NodePath.join(stateDir, "atlas-globe");
+export const canHearOrders = async () => (await readKey().catch(() => null)) !== null;
+/** A42 : garde la ligne ouverte sans que le globe soit à l'écran. N'appelle pas Etsy. */
+export async function hearOrders(stateDir: string) {
+  if (!(await canHearOrders())) return;
+  const globe = await (opened ??= open(globeDir(stateDir)));
+  await globe.ear.keep();
+}
+
 async function answer(dir: string, isAsked: boolean, isWaiting: boolean) {
-  if ((await readKey().catch(() => null)) === null) return JSON.stringify(OFF);
+  if (!(await canHearOrders())) return JSON.stringify(OFF);
   const globe = await (opened ??= open(dir));
   void globe.ear.keep();
   if (globe.check(isAsked) === null && isWaiting) await globe.change(HOLD_MS);
@@ -91,7 +102,7 @@ const globeRoute = (method: "GET" | "POST") =>
       );
       const request = yield* HttpServerRequest.HttpServerRequest;
       const { stateDir } = yield* ServerConfig.ServerConfig;
-      const dir = NodePath.join(stateDir, "atlas-globe");
+      const dir = globeDir(stateDir);
       const isWaiting =
         Option.getOrUndefined(requestUrl(request))?.searchParams.has("wait") === true;
       const body = yield* Effect.promise(() => answer(dir, method === "POST", isWaiting));
