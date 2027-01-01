@@ -10,12 +10,14 @@ racine=$HOME/.t3/worktrees/atlas
 vp=${VP:-$LOCALAPPDATA/vite-plus/bin/vp.exe}
 for n in 1 2 3 4 5 6; do
   atelier=$racine/atelier-$n
+  sur=$(git -C "$atelier" symbolic-ref -q --short HEAD 2>/dev/null || true)
   if [ ! -e "$atelier" ]; then
     git worktree add -q --detach "$atelier" main
-  elif [ -n "$(git -C "$atelier" status --porcelain)" ] || git -C "$atelier" symbolic-ref -q HEAD >/dev/null; then
+  elif [ "$sur" != "atlas/$nom" ] && { [ -n "$sur" ] || [ -n "$(git -C "$atelier" status --porcelain)" ]; }; then
     continue
   fi
-  git -C "$atelier" switch -q -c "atlas/$nom" main || { echo "La branche atlas/$nom existe déjà."; exit 1; }
+  # Déjà dessus : une installation coupée en route, qu'on finit.
+  [ "$sur" = "atlas/$nom" ] || git -C "$atelier" switch -q -c "atlas/$nom" main || { echo "La branche atlas/$nom existe déjà."; exit 1; }
   cle=$(git hash-object "$atelier/pnpm-lock.yaml")
   temoin=$(git -C "$atelier" rev-parse --absolute-git-dir)/atlas-install
   if [ "$(cat "$temoin" 2>/dev/null)" != "$cle" ]; then

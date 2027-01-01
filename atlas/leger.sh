@@ -8,9 +8,11 @@ atlas_verrou=$HOME/.t3/worktrees/atlas/.etape-lourde
 atlas_debut=$SECONDS
 mkdir -p "$(dirname "$atlas_verrou")"
 until mkdir "$atlas_verrou" 2>/dev/null; do
-  # shortcut: un verrou de plus de 15 min vient d'une étape tuée ; à allonger si une étape dure plus.
-  if [ -n "$(find "$atlas_verrou" -maxdepth 0 -mmin +15 2>/dev/null)" ]; then rmdir "$atlas_verrou" 2>/dev/null; continue; fi
-  [ $((SECONDS - atlas_debut)) -gt 0 ] || echo "Une autre session fait une étape lourde : j'attends mon tour."
+  # Sa session a été tuée au milieu : le verrou ne tient plus à personne.
+  atlas_tenu=$(cat "$atlas_verrou/pid" 2>/dev/null || true)
+  if [ -n "$atlas_tenu" ] && ! kill -0 "$atlas_tenu" 2>/dev/null; then rm -f "$atlas_verrou/pid"; rmdir "$atlas_verrou" 2>/dev/null || true; continue; fi
+  [ $((SECONDS - atlas_debut)) -gt 1 ] || echo "Une autre session fait une étape lourde : j'attends mon tour."
   sleep 3
 done
-trap 'rmdir "$atlas_verrou" 2>/dev/null' EXIT
+echo $$ >"$atlas_verrou/pid"
+trap 'rm -f "$atlas_verrou/pid"; rmdir "$atlas_verrou" 2>/dev/null' EXIT
