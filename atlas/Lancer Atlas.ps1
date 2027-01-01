@@ -9,6 +9,7 @@ $vp = Join-Path $env:LOCALAPPDATA 'vite-plus\bin\vp.exe'
 $gitDir = (git rev-parse --absolute-git-dir)
 $stamp = Join-Path $gitDir 'atlas-build-stamp'
 $log = Join-Path $gitDir 'atlas-build.log'
+. (Join-Path $PSScriptRoot 'progression.ps1') # [Atlas] A0 : temps restant approché
 
 $state = (git rev-parse HEAD) + "`n" + ((git -c core.safecrlf=false diff HEAD 2>$null) -join "`n") + "`n" + ((git ls-files --others --exclude-standard) -join "`n")
 $sha = [System.Security.Cryptography.SHA256]::Create()
@@ -45,8 +46,8 @@ if ($old.Trim() -ne $key) {
   $lockKey = (Get-FileHash 'pnpm-lock.yaml').Hash
   $oldLock = if (Test-Path $lockStamp) { (Get-Content $lockStamp -Raw).Trim() } else { '' }
   if ($oldLock -ne $lockKey) {
-    cmd /c "`"$vp`" i >> `"$log`" 2>&1"
-    if ($LASTEXITCODE -ne 0) {
+    $code = Invoke-AtlasEtape 'Installation des dépendances' "`"$vp`" i" $log (Join-Path $gitDir 'atlas-durees-installation') 170
+    if ($code -ne 0) {
       [System.Windows.MessageBox]::Show("L'installation des dépendances d'Atlas a échoué.`nJournal : $log", 'Atlas') | Out-Null
       Start-Process notepad $log
       exit 1
@@ -54,8 +55,8 @@ if ($old.Trim() -ne $key) {
     git checkout -q -- pnpm-lock.yaml
     Set-Content $lockStamp $lockKey -NoNewline
   }
-  cmd /c "`"$vp`" run build:desktop >> `"$log`" 2>&1"
-  if ($LASTEXITCODE -ne 0) {
+  $code = Invoke-AtlasEtape 'Compilation' "`"$vp`" run build:desktop" $log (Join-Path $gitDir 'atlas-durees-compilation') 105
+  if ($code -ne 0) {
     [System.Windows.MessageBox]::Show("La compilation d'Atlas a échoué.`nJournal : $log", 'Atlas') | Out-Null
     Start-Process notepad $log
     exit 1
