@@ -30,11 +30,21 @@ Ce dépôt est **Atlas**, le fork personnel de Louis de [T3 Code](https://github
 ## Faire une modification (n'importe quelle session)
 
 1. Partir de `main` à jour : `git pull` dans le checkout principal (`C:\Users\lloui\Documents\00 - Second Brain\Systems\AI System\00 - Repo - Atlas`).
-2. Travailler dans un **worktree** à soi, branche `atlas/Ax-nom` : `git worktree add ~/.t3/worktrees/atlas/Ax-nom -b atlas/Ax-nom main`. Deux sessions ne touchent jamais le même checkout ; le registre dit quels fichiers chaque fonction touche, vérifier qu'une autre fonction en cours ne les touche pas.
+2. Travailler dans un **worktree** à soi, branche `atlas/Ax-nom` : `bash atlas/atelier.sh Ax-nom` en donne un prêt (`~/.t3/worktrees/atlas/atelier-N`), avec ses dépendances déjà installées. Deux sessions ne touchent jamais le même checkout ; le registre dit quels fichiers chaque fonction touche, vérifier qu'une autre fonction en cours ne les touche pas.
 3. Coder, mettre à jour la ligne du registre (fichiers de T3 touchés, ce qui est enlevé ou désactivé, comment vérifier, statut).
-4. `bash atlas/verifier.sh` doit passer.
-5. Intégrer **un commit par fonction** : `git switch main && git pull && git merge --squash atlas/Ax-nom && git commit -m "Ax : <fonction> — <pourquoi>"`, revérifier si `main` avait bougé, `git push origin main`, puis supprimer le worktree et la branche. Une retouche ultérieure = un commit « Ax : … » de plus, pas une nouvelle fonction.
+4. Pendant le travail, `bash atlas/controle.sh` : les fichiers changés et les tests des dossiers touchés. À la fin, une seule fois, `bash atlas/verifier.sh` doit passer (« Ménager le PC »).
+5. Intégrer **un commit par fonction** : `git switch main && git pull && git merge --squash atlas/Ax-nom && git commit -m "Ax : <fonction> — <pourquoi>"`, revérifier si `main` avait bougé, `git push origin main`, puis libérer l'atelier : `git switch --detach main` dedans, et supprimer la branche. Une retouche ultérieure = un commit « Ax : … » de plus, pas une nouvelle fonction.
 6. Ajouter au panneau d'aide / à la doc utilisateur si la fonction se voit (`docs/user/`, marqué).
+
+## Ménager le PC
+
+Mesuré le 2027-01-01 sur 18 sessions : le contrôle des types passait 14 fois par session (217 min en tout), presque toujours sur les 9 800 fichiers du dépôt et avec le site de T3 (45 s), et chaque nouveau worktree réinstallait tout (150 s).
+
+- **C'est la mémoire qui fait ramer le PC.** Le contrôle complet de T3 en prend environ 13 Go ; avec Photoshop ouvert (15 Go), la mémoire libre tombait à zéro et Windows écrivait sur le disque. `verifier.sh` tient en 5 Go environ, avec la même couverture.
+- **Une étape lourde à la fois, en priorité basse** : `controle.sh`, `verifier.sh` et `apercu.sh` s'en chargent (`atlas/leger.sh`), toutes sessions confondues. Un `vp` lancé à la main n'a pas cette protection : passer par ces scripts.
+- **Pendant le travail, seulement ce qui a changé** (`controle.sh`). Ni `vp run check`, ni `--rapide` en boucle : tout le dépôt se contrôle une fois, avant d'intégrer. Une vérification déjà passée ne se refait que si le code a changé depuis.
+- **L'app d'essai** tourne le temps de regarder, puis s'arrête (serveur et navigateur). Un navigateur sans fenêtre suffit, celui de `~/.t3/playwright` : ne pas en retélécharger un.
+- **Les tests `*.browser.test` de T3** : seulement ceux de l'écran touché, une fois. Beaucoup échouent déjà sur `main` sur ce PC (42 pour la barre latérale) : comparer la liste avec `main` avant de chercher une panne.
 
 ## Itérer dans l'Atlas ouvert
 

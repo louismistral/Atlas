@@ -11,6 +11,7 @@ vp=${VP:-$LOCALAPPDATA/vite-plus/bin/vp.exe}
 sortie=$PWD/node_modules/.cache/atlas-apercu
 journal=$(git rev-parse --absolute-git-dir)/atlas-apercu.log
 
+. atlas/leger.sh
 (cd apps/web && "$vp" build --config ../../atlas/vite-apercu.config.ts --outDir "$(cygpath -m "$sortie")") >"$journal" 2>&1 ||
   { tail -20 "$journal"; echo "ÉCHEC, rien n'a changé dans Atlas (journal : $journal)"; exit 1; }
 

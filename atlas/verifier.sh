@@ -6,6 +6,8 @@ set -uo pipefail
 cd "$(git rev-parse --show-toplevel)"
 # Le vp installé (comme le lanceur) : dans une session lancée par Atlas, le PATH donne celui du checkout principal, d'une autre version.
 vp=${VP:-$LOCALAPPDATA/vite-plus/bin/vp.exe}; [ -x "$vp" ] || vp=vp
+export PATH="$LOCALAPPDATA/vite-plus/bin:$PWD/node_modules/.bin:$PATH"
+. atlas/leger.sh
 echec=0; ko() { echo "ÉCHEC : $*"; echec=1; }
 
 # 1. Chaque marqueur [Atlas] Ax a sa ligne dans le registre, et chaque ligne « en place » a au moins un marqueur.
@@ -38,8 +40,16 @@ if [ -n "$tests" ]; then "$vp" test run $tests || ko "tests Atlas"; fi
 if [ "${1:-}" != "--rapide" ]; then
   # Sorties gardées dans .git pour lire la cause d'un échec.
   journal=$(git rev-parse --absolute-git-dir)
-  # Depuis T3 0.1.16, les types passent par `vp run check` (format, lint, types, diagnostics Effect).
-  "$vp" run check >"$journal/atlas-typecheck.log" 2>&1 || ko "types (journal : $journal/atlas-typecheck.log)"
+  # Depuis T3 0.1.16, les types passent par `vp run check` (format, lint, types, diagnostics Effect). Lancé sans le
+  # contrôle du site de T3 (environ 45 s), qu'Atlas ne touche pas.
+  # Format et types sur tout le dépôt (un contrat changé peut casser ailleurs) ; les règles de style, qui ne regardent
+  # qu'un fichier à la fois et prennent 9 Go, sur les fichiers changés seulement.
+  effect-tsgo vp check --no-lint >"$journal/atlas-typecheck.log" 2>&1 || ko "types (journal : $journal/atlas-typecheck.log)"
+  changes=$(git diff --name-only --diff-filter=d "$(git merge-base main HEAD)" | grep -E '\.(tsx?|mjs|js)$')
+  [ -z "$changes" ] || effect-tsgo vp check $changes >"$journal/atlas-style.log" 2>&1 || ko "style (journal : $journal/atlas-style.log)"
+  if ! git diff --quiet "$base" -- apps/marketing 2>/dev/null; then
+    "$vp" run --filter @t3tools/marketing typecheck >"$journal/atlas-site.log" 2>&1 || ko "types du site (journal : $journal/atlas-site.log)"
+  fi
   "$vp" run build:desktop >"$journal/atlas-build-verif.log" 2>&1 || ko "compilation (journal : $journal/atlas-build-verif.log)"
 fi
 
