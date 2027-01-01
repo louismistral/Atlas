@@ -365,6 +365,8 @@ export function createEngine(
   });
   const regionName = (order: Placed) => world.regions[order.region]!.name;
   const countryName = (region: number) => world.countries[world.regions[region]!.country]![1];
+  /** Le pays sans son outre-mer, ou le territoire d'outre-mer. */
+  const landName = (region: number) => world.countries[world.regions[region]!.land]![1];
 
   const readTheme = () => {
     const { color } = getComputedStyle(box);
@@ -471,12 +473,12 @@ export function createEngine(
       { count: number; readonly name: string; readonly cell: Cell | null }
     >();
     for (const order of orders.slice(0, passed)) {
-      const { country } = world.regions[order.region]!;
+      const { land } = world.regions[order.region]!;
       const cell = cells === null ? null : cellOf(order.p, cells);
-      const id = cell?.id ?? (detail === 0 ? country : order.region);
+      const id = cell?.id ?? (detail === 0 ? land : order.region);
       const zone = found.get(id) ?? {
         count: 0,
-        name: detail === 0 ? countryName(order.region) : regionName(order),
+        name: detail === 0 ? landName(order.region) : regionName(order),
         cell,
       };
       zone.count += 1;
@@ -491,8 +493,8 @@ export function createEngine(
     const bytes = (count: number) =>
       inked(...colorOf(strength(count, most.count))).map((value) => Math.round(value * 255));
     if (cells === null) {
-      world.regions.forEach(({ country }, region) =>
-        painter.zones.data.set(bytes(zones.get(detail === 0 ? country : region) ?? 0), region * 4),
+      world.regions.forEach(({ land }, region) =>
+        painter.zones.data.set(bytes(zones.get(detail === 0 ? land : region) ?? 0), region * 4),
       );
       painter.upload(painter.zones);
     } else {
@@ -517,14 +519,14 @@ export function createEngine(
 
   /** Combien de jours une barre met à redescendre. */
   const life = () => (options?.isFading === false ? Infinity : (options?.fadeDays ?? 30));
-  /** De loin, les commandes à moins de 200 km partagent un trait ; de plus en plus près, elles se séparent. */
+  /** De loin, les commandes d'un pays à moins de 200 km partagent un trait ; de plus en plus près, elles se séparent. */
   const regroup = (t: number) => {
     const step = Math.round(2 * Math.log2(zoomOf(camera)));
     const key = [change, step, life()].join();
     if (key === spikesKey) return;
     spikesKey = key;
     const before = new Map(spikes.flatMap((spike) => spike.orders.map((o) => [o.key, spike])));
-    const clusters = clusterOrders(orders, GROUP_KM / 2 ** (step / 2));
+    const clusters = clusterOrders(world, orders, GROUP_KM / 2 ** (step / 2));
     highestSum = life() === Infinity ? 1 : highest(clusters, life());
     spikes = clusters.map((cluster): Spike => {
       const old = before.get(cluster.orders[0]!.key);
@@ -868,13 +870,10 @@ export function createEngine(
     if (nearest) {
       const seen = nearest.orders.slice(0, nearest.count);
       const order = aimAt(nearest, seen, reached);
-      // Les plus fournis d'abord : un groupe peut être à cheval sur plusieurs pays.
-      const names = (nameOf: (order: Placed) => string) => {
-        const counts = new Map<string, number>();
-        for (const order of seen) counts.set(nameOf(order), (counts.get(nameOf(order)) ?? 0) + 1);
-        return [...counts].toSorted((a, b) => b[1] - a[1]).map(([name]) => name);
-      };
-      const places = names(regionName);
+      // Les plus fournies d'abord : un groupe peut être à cheval sur plusieurs régions, jamais sur deux pays.
+      const counts = new Map<string, number>();
+      for (const one of seen) counts.set(regionName(one), (counts.get(regionName(one)) ?? 0) + 1);
+      const places = [...counts].toSorted((a, b) => b[1] - a[1]).map(([name]) => name);
       const others = places.length > 2 ? ` +${places.length - 2}` : "";
       const labelOf = ({ day: at, value }: Placed) =>
         `${formatDay(at, { month: "short", day: "numeric" })}, ${formatMoney(value)}`;
@@ -882,7 +881,7 @@ export function createEngine(
       showHint(
         places.slice(0, 2).join(", ") + others,
         [
-          names((order) => countryName(order.region)).join(", "),
+          countryName(order.region),
           isAlone ? labelOf(order) : `${plural(seen.length)}, last ${labelOf(seen.at(-1)!)}`,
         ],
         x,
@@ -897,12 +896,12 @@ export function createEngine(
     const ground = toGround(camera, lens(), x, y);
     const region = ground === null ? -1 : regionAt(world, toDegrees(ground));
     if (ground === null || region < 0) return clearHint();
-    const { country, name } = world.regions[region]!;
+    const { land, name } = world.regions[region]!;
     const cells = cellsAt(detail);
-    const zone = cells === null ? (detail === 0 ? country : region) : cellOf(ground, cells).id;
+    const zone = cells === null ? (detail === 0 ? land : region) : cellOf(ground, cells).id;
     const count = zones.get(zone) ?? 0;
     const lines = detail === 0 ? [plural(count)] : [countryName(region), plural(count)];
-    showHint(detail === 0 ? countryName(region) : name, lines, x, y, {
+    showHint(detail === 0 ? landName(region) : name, lines, x, y, {
       share: count / (view.getState().most.count || 1),
     });
   };

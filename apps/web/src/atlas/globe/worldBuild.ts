@@ -34,6 +34,32 @@ export interface WorldFile {
   >;
   readonly countries: ReadonlyArray<readonly [code: string, name: string]>;
 }
+/**
+ * L'outre-mer et les terres loin de leur pays (Louis, 2027-01-01) : la carte les y rattache, on les compte à part.
+ * Un code à deux lettres quand Etsy en a un pour elles.
+ */
+const OVERSEAS: ReadonlyArray<
+  readonly [
+    country: string,
+    land: readonly [code: string, name: string],
+    regions: ReadonlyArray<string>,
+  ]
+> = [
+  ["US", ["", "Alaska"], ["Alaska"]],
+  ["US", ["", "Hawaii"], ["Hawaii"]],
+  ["FR", ["GF", "French Guiana"], ["Guyane française"]],
+  ["FR", ["GP", "Guadeloupe"], ["Guadeloupe"]],
+  ["FR", ["MQ", "Martinique"], ["Martinique"]],
+  ["FR", ["RE", "Réunion"], ["Réunion"]],
+  ["FR", ["YT", "Mayotte"], ["Mayotte"]],
+  ["NL", ["BQ", "Caribbean Netherlands"], ["Bonaire", "Saba", "Sint Eustatius"]],
+  ["NO", ["SJ", "Svalbard"], ["Svalbard"]],
+  ["NO", ["BV", "Bouvet Island"], ["Bouvet Island"]],
+  ["ES", ["", "Canary Islands"], ["Canary Is."]],
+  ["PT", ["", "Azores"], ["Azores"]],
+  ["PT", ["", "Madeira"], ["Madeira"]],
+  ["EC", ["", "Galápagos"], ["Galápagos"]],
+];
 /** Cases par axe du cube qui entoure la Terre : une centaine de morceaux touchent sa surface. */
 const PATCHES = 6;
 /** Range triangles (3 indices) ou segments (1) par morceaux de Terre voisins : on ne dessine que ceux qu'on voit. */
@@ -115,7 +141,11 @@ export function buildWorld(file: WorldFile): World {
         return [from, outlines.length / 2] as const;
       }),
     );
-    return { country, name, polygons: shapes, box: [west, south, east, north] };
+    const overseas = OVERSEAS.findIndex(
+      ([code, , names]) => code === file.countries[country]![0] && names.includes(name),
+    );
+    const land = overseas < 0 ? country : file.countries.length + overseas;
+    return { country, land, name, polygons: shapes, box: [west, south, east, north] };
   });
 
   const points: number[] = [];
@@ -211,7 +241,7 @@ export function buildWorld(file: WorldFile): World {
   return {
     regions,
     outlines: new Float32Array(outlines),
-    countries: file.countries,
+    countries: [...file.countries, ...OVERSEAS.map(([, land]) => land)],
     points: new Float32Array(points),
     contours,
     fill: [meshOf(FAR_GAP), meshOf(0)],

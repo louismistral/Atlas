@@ -31,6 +31,8 @@ export const mix = (a: Vec, b: Vec, part: number): Vec => [
 
 export interface Region {
   readonly country: number;
+  /** Ce qui se compte et se colorie ensemble : son pays, ou son territoire s'il est outre-mer. Dans `countries`. */
+  readonly land: number;
   readonly name: string;
   /** Polygones, chacun fait d'un contour puis de ses trous : du premier point au dernier exclu, dans `outlines`. */
   readonly polygons: ReadonlyArray<ReadonlyArray<readonly [from: number, to: number]>>;
@@ -104,13 +106,15 @@ export function placeOrder(
   world: World,
   { place, country }: Pick<GlobeOrder, "place" | "country">,
 ) {
-  const code = world.countries.findIndex(([iso]) => iso !== "" && iso === country);
+  const has = (index: number) => country !== "" && world.countries[index]![0] === country;
   const own = world.regions.flatMap((region, index) =>
-    region.country === code ? [{ region, index }] : [],
+    has(region.country) || has(region.land) ? [{ region, index }] : [],
   );
   if (place === null) {
     const size = ({ box }: Region) => (box[2] - box[0]) * (box[3] - box[1]);
-    const largest = own.toSorted((a, b) => size(b.region) - size(a.region))[0];
+    const largest = own
+      .filter(({ region }) => has(region.land))
+      .toSorted((a, b) => size(b.region) - size(a.region))[0];
     if (!largest) return null;
     const { box } = largest.region;
     return {

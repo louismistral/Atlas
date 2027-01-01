@@ -51,6 +51,25 @@ describe("A36 : la carte", () => {
     expect(world.countries[world.regions[found!.region]!.country]![0]).toBe("CA");
     expect(placeOrders(world, [{ ...lost, country: null }], new Map())).toEqual([]);
   });
+  it("compte l'outre-mer à part de son pays, sans jamais y poser une commande au lieu inconnu", () => {
+    const landOf = (country: string, place: { lat: number; lon: number } | null) => {
+      const [found] = placeOrders(world, [{ ...order("1", 1, 0, 0, country), place }], new Map());
+      return world.countries[world.regions[found!.region]!.land]![1];
+    };
+    expect(landOf("FR", { lat: 4.92, lon: -52.31 })).toBe("French Guiana");
+    expect(landOf("RE", { lat: -20.88, lon: 55.45 })).toBe("Réunion");
+    expect(landOf("RE", null)).toBe("Réunion");
+    expect(landOf("FR", { lat: 48.86, lon: 2.35 })).toBe("France");
+    expect(landOf("FR", null)).toBe("France");
+    expect(landOf("US", { lat: 21.31, lon: -157.86 })).toBe("Hawaii");
+    // Au large d'Honolulu.
+    expect(landOf("US", { lat: 21.1, lon: -157.9 })).toBe("Hawaii");
+    expect(landOf("US", { lat: 61.22, lon: -149.9 })).toBe("Alaska");
+    expect(landOf("US", null)).toBe("United States of America");
+    // Chaque nom de la liste existe sur la carte.
+    const used = new Set(world.regions.map(({ land }) => land));
+    expect(world.countries.findLastIndex((_, index) => !used.has(index))).toBe(-1);
+  });
   it("garde les commandes déjà posées telles quelles d'une lecture à l'autre", () => {
     const known = new Map();
     const [first] = placeOrders(world, [order("1", 1, 2, 48)], known);
@@ -129,16 +148,21 @@ describe("A36 : les comptes", () => {
       order("2", 101, 2.1, 48.8),
       order("3", 102, 5.37, 43.3),
     );
-    const sizes = (km: number) => clusterOrders(orders, km).map((one) => one.orders.length);
+    const sizes = (km: number) => clusterOrders(world, orders, km).map((one) => one.orders.length);
     expect(sizes(200)).toEqual([2, 1]);
     expect(sizes(5)).toEqual([1, 1, 1]);
     expect([-1, 0, 30].map((age) => remaining(age, 30))).toEqual([0, 1, 0]);
     expect([-1, 0, 900].map((age) => remaining(age, Infinity))).toEqual([0, 1, 1]);
     // Dix commandes le même jour, puis une bien plus tard : le plus haut reste dix.
     const many = Array.from({ length: 10 }, (_, index) => order(`${index}`, 100, 2.35, 48.86));
-    const spikes = clusterOrders(placed(...many, order("z", 200, 2.35, 48.86)), 200);
+    const spikes = clusterOrders(world, placed(...many, order("z", 200, 2.35, 48.86)), 200);
     expect(highest(spikes, 30)).toBeCloseTo(10, 9);
     expect(highest(spikes, Infinity)).toBe(11);
+  });
+  it("ne groupe jamais deux pays, même voisins", () => {
+    // Strasbourg et Kehl, à 5 km l'une de l'autre.
+    const orders = placed(order("1", 100, 7.75, 48.58), order("2", 101, 7.82, 48.57, "DE"));
+    expect(clusterOrders(world, orders, 200)).toHaveLength(2);
   });
   it("mène à la page d'une commande Etsy, pas d'une autre", () => {
     const [etsy, other] = placed(order("123", 1, 2.35, 48.86), order("site-1", 2, 2.35, 48.86));

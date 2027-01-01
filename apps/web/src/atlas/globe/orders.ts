@@ -116,18 +116,19 @@ export const remaining = (age: number, life: number) =>
 export const freshness = (age: number, life: number) =>
   Math.max(0, Math.min(1, 1 - (age - 1) / ((life === Infinity ? 30 : life) * 0.55)));
 
-/** Des commandes assez proches pour partager un trait, à la place de la première. */
+/** Des commandes du même pays, assez proches pour partager un trait, à la place de la première. */
 export interface Cluster {
   readonly p: Vec;
   readonly orders: ReadonlyArray<Placed>;
 }
-export function clusterOrders(orders: ReadonlyArray<Placed>, reachKm: number) {
+export function clusterOrders(world: World, orders: ReadonlyArray<Placed>, reachKm: number) {
   const near = Math.cos(reachKm / EARTH_KM);
-  const clusters: Array<{ readonly p: Vec; readonly orders: Placed[] }> = [];
+  const clusters: Array<{ readonly p: Vec; readonly land: number; readonly orders: Placed[] }> = [];
   for (const order of orders) {
-    const home = clusters.find(({ p }) => dot(p, order.p) >= near);
+    const { land } = world.regions[order.region]!;
+    const home = clusters.find((one) => one.land === land && dot(one.p, order.p) >= near);
     if (home) home.orders.push(order);
-    else clusters.push({ p: order.p, orders: [order] });
+    else clusters.push({ p: order.p, land, orders: [order] });
   }
   return clusters satisfies ReadonlyArray<Cluster>;
 }
