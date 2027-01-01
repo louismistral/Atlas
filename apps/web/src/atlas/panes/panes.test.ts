@@ -8,6 +8,7 @@ import {
   contentKey,
   crossingSeparator,
   dragSeparator,
+  equalRatios,
   insertAt,
   isFrontLeaf,
   leaves,
@@ -93,12 +94,12 @@ it("chaque zone garde les détails de sa session quand une autre a la main", () 
 it("borne la taille d'une zone et relit un état abîmé comme une seule zone", () => {
   const state = splitPane(parsePanes("", T), "main", "row", { split: "s", leaf: "b" });
   const root = setRatio(state, "s", 2).root;
-  expect(root.kind === "split" && root.ratio).toBe(0.9);
+  expect(root.kind === "split" && root.ratio).toBe(0.98);
   expect(parsePanes("{oops", null).root).toEqual({ kind: "leaf", id: "main", thread: null });
   expect(parsePanes(JSON.stringify(state), null)).toEqual(state);
 });
 
-it("les séparations alignées bougent ensemble, Maj en bouge une seule, et elles s'accrochent", () => {
+it("les séparations alignées bougent ensemble, Alt en bouge une seule, et elles s'accrochent", () => {
   // Quatre zones : une séparation verticale sur toute la hauteur, une horizontale de chaque côté.
   let state = splitPane(parsePanes("", T), "main", "row", { split: "v", leaf: "b" });
   state = splitPane(state, "main", "col", { split: "left", leaf: "c" });
@@ -110,7 +111,7 @@ it("les séparations alignées bougent ensemble, Maj en bouge une seule, et elle
   ]);
   const alone = dragSeparator(state, "left", 0.3, { alone: true, snap: 0.01 });
   expect(alone).toEqual([{ id: "left", ratio: 0.3 }]);
-  // Maj lâchée près d'une autre : elle s'y raccroche quand même.
+  // Alt lâchée près d'une autre : elle s'y raccroche quand même.
   expect(dragSeparator(state, "left", 0.505, { alone: true, snap: 0.01 })).toEqual([
     { id: "left", ratio: 0.5 },
   ]);
@@ -124,6 +125,36 @@ it("les séparations alignées bougent ensemble, Maj en bouge une seule, et elle
   expect(dragSeparator(state, "right", 0.7, opts)).toEqual([{ id: "right", ratio: 0.7 }]);
   expect(dragSeparator(state, "left", 0.495, opts)).toEqual([{ id: "left", ratio: 0.5 }]);
   expect(dragSeparator(state, "v", 0.25, opts)).toEqual([{ id: "v", ratio: 0.25 }]);
+});
+
+it("tirer d'un côté ou de l'autre comprime toutes les zones de ce côté, et Maj les remet à parts égales", () => {
+  // Quatre sessions côte à côte, imbriquées vers la droite : a | (b | (c | d)).
+  let state = splitPane(parsePanes("", T), "main", "row", { split: "1", leaf: "b" });
+  state = splitPane(state, "b", "row", { split: "2", leaf: "c" });
+  state = splitPane(state, "c", "row", { split: "3", leaf: "d" });
+  const widths = (from: typeof state) => {
+    const ratio = Object.fromEntries(
+      JSON.stringify(from.root)
+        .match(/"id":"\d","dir":"row","ratio":[\d.]+/g)!
+        .map((text) => JSON.parse(`{${text}}`))
+        .map((split) => [split.id, split.ratio]),
+    );
+    const rest = (1 - ratio[1]) * (1 - ratio[2]);
+    return [ratio[1], (1 - ratio[1]) * ratio[2], rest * ratio[3], rest * (1 - ratio[3])].map(
+      (width) => Math.round(width * 1000) / 1000,
+    );
+  };
+  state = setRatios(state, equalRatios(state.root));
+  expect(widths(state)).toEqual([0.25, 0.25, 0.25, 0.25]);
+  const opts = { alone: false, snap: 0.01 };
+  const pull = (id: string, pos: number) =>
+    widths(setRatios(state, dragSeparator(state, id, pos, opts)));
+  expect(pull("3", 0.3)).toEqual([0.1, 0.1, 0.1, 0.7]);
+  expect(pull("1", 0.7)).toEqual([0.7, 0.1, 0.1, 0.1]);
+  // Jusqu'au bord : chacune garde un reste, rien ne bloque avant.
+  expect(pull("3", 0)).toEqual([0.04, 0.04, 0.04, 0.88]);
+  expect(pull("1", 1)).toEqual([0.88, 0.04, 0.04, 0.04]);
+  expect(pull("2", 0.5)).toEqual([0.25, 0.25, 0.25, 0.25]);
 });
 
 it("insère un lien à l'endroit du curseur, sans coller les mots ni doubler l'espace", () => {

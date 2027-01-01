@@ -184,32 +184,117 @@ function separators(
   ];
 }
 
-const clampRatio = (ratio: number) => Math.min(0.9, Math.max(0.1, ratio));
+const clampRatio = (ratio: number) => Math.min(0.98, Math.max(0.02, ratio));
 const ALIGNED = 0.002;
+/** La plus petite part de la mosaïque laissée à une zone quand on tire tout d'un côté. */
+const SMALLEST = 0.04;
+
+type Split = Extract<Pane, { kind: "split" }>;
+type Ratios = Array<{ readonly id: string; readonly ratio: number }>;
+
+/** Les zones côte à côte d'une même suite (A | B | C | D), que l'arbre imbrique deux par deux. */
+const inLine = (pane: Pane, dir: Split["dir"]): Pane[] =>
+  pane.kind === "split" && pane.dir === dir
+    ? [...inLine(pane.a, dir), ...inLine(pane.b, dir)]
+    : [pane];
+
+/** La suite qui contient cette séparation : sa division la plus haute. */
+function lineOf(pane: Pane, id: string, top: Split | null = null): Split | null {
+  if (pane.kind === "leaf") return null;
+  const line = top?.dir === pane.dir ? top : pane;
+  if (pane.id === id) return line;
+  return lineOf(pane.a, id, line) ?? lineOf(pane.b, id, line);
+}
+
+/** Les parts de la suite, puis les ratios de ses divisions pour de nouvelles parts. */
+function partsOf(pane: Pane, dir: Split["dir"], size = 1): number[] {
+  if (pane.kind === "leaf" || pane.dir !== dir) return [size];
+  return [
+    ...partsOf(pane.a, dir, size * pane.ratio),
+    ...partsOf(pane.b, dir, size * (1 - pane.ratio)),
+  ];
+}
+function ratiosOf(pane: Pane, dir: Split["dir"], parts: readonly number[]): Ratios {
+  if (pane.kind === "leaf" || pane.dir !== dir) return [];
+  const cut = inLine(pane.a, dir).length;
+  const [a, b] = [parts.slice(0, cut), parts.slice(cut)];
+  const sum = (list: readonly number[]) => list.reduce((total, part) => total + part, 0);
+  return [
+    { id: pane.id, ratio: sum(a) / sum(parts) },
+    ...ratiosOf(pane.a, dir, a),
+    ...ratiosOf(pane.b, dir, b),
+  ];
+}
+
+/** Ces parts ramenées à `total`, toutes dans la même proportion, sans descendre sous `least`. */
+function squeeze(parts: readonly number[], total: number, least: number) {
+  const spare = parts.reduce((sum, part) => sum + Math.max(0, part - least), 0);
+  const room = total - parts.length * least;
+  return parts.map((part) =>
+    spare === 0 ? total / parts.length : least + (Math.max(0, part - least) * room) / spare,
+  );
+}
 
 /**
- * Tirer une séparation jusqu'à `pos` : celles qui sont alignées avec elle suivent, et l'ensemble
- * s'accroche aux autres séparations de même sens à moins de `snap`. `alone` (Maj) : elle seule.
+ * Tirer une séparation jusqu'à `pos` : toutes les zones de chaque côté se compriment ou s'étirent ensemble, de la même
+ * façon à gauche et à droite. Celles qui sont alignées avec elle suivent, et l'ensemble s'accroche aux autres
+ * séparations de même sens à moins de `snap`. `alone` (Alt) : elle seule.
  */
 export function dragSeparator(
   state: PanesState,
   id: string,
   pos: number,
   opts: { readonly alone: boolean; readonly snap: number },
-): Array<{ readonly id: string; readonly ratio: number }> {
+): Ratios {
   const all = separators(state.root);
   const own = all.find((sep) => sep.id === id);
   if (own === undefined) return [];
   const same = all.filter((sep) => sep.dir === own.dir);
   // shortcut: alignées suffit, même sans se toucher ; exiger qu'elles se touchent si ça gêne.
   const group = opts.alone ? [own] : same.filter((sep) => Math.abs(sep.pos - own.pos) < ALIGNED);
-  const moving = new Set(group.map((sep) => sep.id));
+  const lines = group.flatMap((sep) => {
+    const line = lineOf(state.root, sep.id);
+    const box = all.find((other) => other.id === line?.id);
+    return line && box ? [{ sep, line, box }] : [];
+  });
+  const moving = new Set(
+    lines.flatMap(({ line }) => ratiosOf(line, own.dir, partsOf(line, own.dir)).map((r) => r.id)),
+  );
   const anchors = same
     .filter((sep) => !moving.has(sep.id) && !sep.inside.some((parent) => moving.has(parent)))
     .filter((sep) => Math.abs(sep.pos - pos) < opts.snap)
     .toSorted((x, y) => Math.abs(x.pos - pos) - Math.abs(y.pos - pos));
   const target = anchors[0]?.pos ?? pos;
-  return group.map((sep) => ({ id: sep.id, ratio: clampRatio((target - sep.start) / sep.size) }));
+  return lines.flatMap(({ sep, line, box }) => {
+    const parts = partsOf(line, own.dir);
+    // Combien de zones avant la séparation : la somme de leurs parts y mène.
+    let [before, reached] = [0, 0];
+    while (before < parts.length - 1 && box.start + reached * box.size < sep.pos - ALIGNED / 2)
+      reached += parts[before++]!;
+    const least = Math.min(SMALLEST / box.size, 1 / (2 * parts.length));
+    const cut = Math.min(
+      1 - (parts.length - before) * least,
+      Math.max(before * least, (target - box.start) / box.size),
+    );
+    return ratiosOf(line, own.dir, [
+      ...squeeze(parts.slice(0, before), cut, least),
+      ...squeeze(parts.slice(before), 1 - cut, least),
+    ]);
+  });
+}
+
+/** Toutes les zones d'une même suite à parts égales, partout : quatre côte à côte font 25 % chacune. */
+export function equalRatios(pane: Pane): Ratios {
+  if (pane.kind === "leaf") return [];
+  const zones = inLine(pane, pane.dir);
+  return [
+    ...ratiosOf(
+      pane,
+      pane.dir,
+      zones.map(() => 1 / zones.length),
+    ),
+    ...zones.flatMap(equalRatios),
+  ];
 }
 
 /** La séparation de l'autre sens qui rejoint celle-ci au point `at` : là, on tire les deux (un angle). */

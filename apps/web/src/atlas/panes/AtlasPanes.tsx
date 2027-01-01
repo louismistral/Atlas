@@ -49,6 +49,7 @@ import {
   contentKey,
   crossingSeparator,
   dragSeparator,
+  equalRatios,
   leaves,
   type Pane,
   type PaneContent,
@@ -333,7 +334,12 @@ export function AtlasPanes(props: {
         />
       )}
       <TopBarContext value={single ? undefined : topBar}>
-        <div ref={mosaic} className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+        <div
+          ref={mosaic}
+          // Côte à côte, les barres de défilement de T3 (6 px) sont trop fines pour se prendre près d'une frontière.
+          style={single ? undefined : ({ "--app-scrollbar-width": "12px" } as React.CSSProperties)}
+          className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+        >
           <PaneNode pane={state.root} ctx={ctx} />
           {/* Un angle qu'on peut tirer : quatre coins tournés vers le croisement. */}
           <svg
@@ -382,8 +388,8 @@ function PaneNode({ pane, ctx }: { pane: Pane; ctx: Ctx }) {
     }
     const [v, h] = row ? [handle, other] : [other, handle];
     const box = root.getBoundingClientRect();
-    const vb = v.getBoundingClientRect();
-    const hb = h.getBoundingClientRect();
+    const vb = (v.firstElementChild ?? v).getBoundingClientRect();
+    const hb = (h.firstElementChild ?? h).getBoundingClientRect();
     mark.style.left = `${vb.left + vb.width / 2 - box.left}px`;
     mark.style.top = `${hb.top + hb.height / 2 - box.top}px`;
     mark.style.display = "";
@@ -399,28 +405,46 @@ function PaneNode({ pane, ctx }: { pane: Pane; ctx: Ctx }) {
     const box = root.getBoundingClientRect();
     const corner = cornerAt(event);
     let ratios: ReturnType<typeof dragSeparator> = [];
-    const move = (e: PointerEvent) => {
+    let base = ctx.state;
+    let last: PointerEvent = event.nativeEvent;
+    const follow = (e: PointerEvent, isEven: boolean) => {
       const x = (e.clientX - box.left) / box.width;
       const y = (e.clientY - box.top) / box.height;
       const pull = (id: string, alongX: boolean) =>
-        dragSeparator(ctx.state, id, alongX ? x : y, {
-          alone: e.shiftKey,
+        dragSeparator(base, id, alongX ? x : y, {
+          alone: e.altKey,
           snap: SNAP_PX / (alongX ? box.width : box.height),
         });
-      ratios = [...pull(pane.id, row), ...(corner === undefined ? [] : pull(corner, !row))];
+      // Maj : tout à parts égales, immobile tant qu'elle est tenue ; lâchée, on repart de là.
+      if (isEven) base = setRatios(base, equalRatios(base.root));
+      ratios = isEven
+        ? equalRatios(base.root)
+        : [...pull(pane.id, row), ...(corner === undefined ? [] : pull(corner, !row))];
       for (const { id, ratio } of ratios) {
         const first = root.querySelector<HTMLElement>(`[data-atlas-split="${id}"]`);
         if (first) first.style.flexBasis = `${ratio * 100}%`;
       }
       markCorner(handle, corner);
     };
+    const move = (e: PointerEvent) => {
+      last = e;
+      follow(e, e.shiftKey);
+    };
+    // Maj agit tout de suite, sans attendre que la souris bouge.
+    const shift = (e: KeyboardEvent) => {
+      if (e.key === "Shift" && !e.repeat) follow(last, e.type === "keydown");
+    };
     const up = () => {
+      window.removeEventListener("keydown", shift, true);
+      window.removeEventListener("keyup", shift, true);
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", up);
       handle.removeEventListener("pointercancel", up);
       markCorner(handle, undefined);
       if (ratios.length > 0) ctx.save(setRatios(ctx.state, ratios));
     };
+    window.addEventListener("keydown", shift, true);
+    window.addEventListener("keyup", shift, true);
     handle.addEventListener("pointermove", move);
     handle.addEventListener("pointerup", up);
     handle.addEventListener("pointercancel", up);
@@ -434,7 +458,7 @@ function PaneNode({ pane, ctx }: { pane: Pane; ctx: Ctx }) {
       >
         <PaneNode pane={pane.a} ctx={ctx} />
       </div>
-      {/* Zone de prise large (2 unités) autour d'un trait d'un pixel. */}
+      {/* Zone de prise large (2 unités), toute après le trait d'un pixel : avant lui, la barre de défilement. */}
       <div
         role="separator"
         data-atlas-sep={pane.id}
@@ -450,8 +474,8 @@ function PaneNode({ pane, ctx }: { pane: Pane; ctx: Ctx }) {
           if (event.buttons === 0) markCorner(event.currentTarget, undefined);
         }}
         className={cn(
-          "group/sep z-10 flex shrink-0 touch-none items-center justify-center select-none",
-          row ? "-mx-1 w-2 cursor-col-resize" : "-my-1 h-2 cursor-row-resize",
+          "group/sep z-10 flex shrink-0 touch-none items-start justify-start select-none",
+          row ? "-mr-2 w-2 cursor-col-resize" : "-mb-2 h-2 cursor-row-resize",
         )}
       >
         <div
