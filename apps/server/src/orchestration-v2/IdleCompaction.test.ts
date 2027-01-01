@@ -660,6 +660,67 @@ describe("IdleCompactionService", () => {
     }),
   );
 
+  // [Atlas] A24 : « Auto-compact after » compacte dès la fin de la réponse, quel que soit le mode du cache
+  it.effect.each([
+    { label: "over the threshold", usedTokens: 520_000, tags: [], sent: true },
+    { label: "over it, cache off", usedTokens: 520_000, tags: ["atlas:cache-off"], sent: true },
+    { label: "over it, kept warm", usedTokens: 520_000, tags: ["atlas:cache-warm"], sent: true },
+    { label: "under the threshold", usedTokens: 480_000, tags: [], sent: false },
+    { label: "over it, but work goes on", usedTokens: 520_000, tags: [], busy: true, sent: false },
+  ])("compacts right after the response: $label", ({ usedTokens, tags, busy, sent }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const base = records({ usedTokens, cacheExpiresInMs: 60 * MINUTE_MS });
+      const data: IdleCompactionRecords = {
+        ...base,
+        thread: { ...base.thread, tags },
+        providerThreads: base.providerThreads.map((thread) => ({
+          ...thread,
+          pendingBackgroundTasks: busy ? [{ taskId: "bash-1", kind: "command" as const }] : [],
+        })),
+      };
+      const dispatched: Array<string> = [];
+      const runtimeLayer = makeIdleCompactionRuntime({
+        settings: {
+          providerInstances: {
+            [instanceId]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              enabled: true,
+              config: { autoCompactWindow: "500000" },
+            },
+          },
+        },
+        onDispatch: (commandId) => {
+          dispatched.push(commandId);
+        },
+      });
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        yield* sink.write({ events: seedEventsFromRecords(data, "after-response") });
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        yield* Effect.yieldNow;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("after-response-completed"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: at(),
+              payload: data.runs[0]!,
+            },
+          ],
+        });
+        for (let index = 0; index < 200; index++) yield* Effect.yieldNow;
+      }).pipe(Effect.provide(runtimeLayer));
+      // « Garder chaud » relit aussi la session au démarrage : même commandId, donc une seule compaction.
+      expect([...new Set(dispatched)]).toEqual(
+        sent ? [`server:idle-compact:${threadId}:${runId}`] : [],
+      );
+    }),
+  );
+
   it.effect("waits for a background copy still being prepared for the same provider thread", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);

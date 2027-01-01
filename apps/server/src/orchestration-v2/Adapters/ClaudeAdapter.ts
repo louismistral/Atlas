@@ -314,6 +314,7 @@ import {
   subagentThreadTitle,
 } from "@t3tools/provider-core/server/subagentProjection";
 import { atlasClaudeTurnTokens } from "../../atlas/claudeTurnTokens.ts"; // [Atlas] A4
+import { ATLAS_CLAUDE_SAFETY_WINDOW } from "../../atlas/compact/compactAfterResponse.ts"; // [Atlas] A24
 
 import {
   CLAUDE_DEFAULT_INSTANCE_ID,
@@ -3109,7 +3110,7 @@ export function makeClaudeQueryOptions(input: {
   const autoCompactWindow =
     input.settings?.autoCompactWindow === undefined || input.settings.autoCompactWindow.length === 0
       ? undefined
-      : input.settings.autoCompactWindow;
+      : ATLAS_CLAUDE_SAFETY_WINDOW; // [Atlas] A24 : le seuil agit après la réponse (IdleCompactionService)
   const compactQuerySettings =
     autoCompactWindow === undefined
       ? querySettings
@@ -7287,8 +7288,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       (entry) => typeof entry?.autoCompactEnabled === "boolean",
     );
     if (explicitEnabled?.autoCompactEnabled === false) return "";
+    // [Atlas] A24 : ce seuil-là est exact, sans la réserve que claudeAutoCompactThreshold retire
     if (adapterOptions.settings.autoCompactWindow !== "")
-      return adapterOptions.settings.autoCompactWindow;
+      return String(
+        Number(adapterOptions.settings.autoCompactWindow) + CLAUDE_AUTO_COMPACT_RESERVE_TOKENS,
+      );
     const validWindow = (value: unknown) => {
       const selected = Option.getOrUndefined(decodeClaudeCompactWindow(value));
       return typeof selected === "number" && selected >= 100_000 && selected <= 1_000_000

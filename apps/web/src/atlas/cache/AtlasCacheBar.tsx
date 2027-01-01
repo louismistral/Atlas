@@ -66,7 +66,7 @@ function Pill(props: { icon: LucideIcon; value: string; label: string }) {
 // [Atlas] A24 : bouton à 3 états, le choix reste sur la session (tag)
 const MODE_UI: Record<AtlasCacheMode, { icon: LucideIcon; label: string }> = {
   compact: { icon: FoldVerticalIcon, label: "Auto-compact 3 min before the cache expires" },
-  off: { icon: CircleOffIcon, label: "Auto-compact off" },
+  off: { icon: CircleOffIcon, label: "No auto-compact before the cache expires" },
   warm: {
     icon: FlameIcon,
     label:

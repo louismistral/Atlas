@@ -9005,7 +9005,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     // continue the thread's conversation instead: a cold session, or a handoff to an empty one.
     if (
       command.idleCompaction === "beforeCacheExpires" &&
-      (idleCompactionWindow(projection, DateTime.toEpochMillis(yield* DateTime.now)) === null ||
+      // [Atlas] A24 : 0, le service a déjà contrôlé la taille, avec le seuil du compte
+      (idleCompactionWindow(projection, DateTime.toEpochMillis(yield* DateTime.now), 0) === null ||
         conversationProviderThread(projection)?.id !== projection.thread.activeProviderThreadId ||
         projection.runs.some(
           (run) =>

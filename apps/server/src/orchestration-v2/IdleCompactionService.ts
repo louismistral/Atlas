@@ -16,6 +16,7 @@ import * as FiberMap from "effect/FiberMap";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 
+import { atlasCompactAfterTokens } from "../atlas/compact/compactAfterResponse.ts"; // [Atlas] A24
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import { forkParked } from "../serverActivation.ts";
 import * as ServerSettings from "../serverSettings.ts";
@@ -87,9 +88,11 @@ export const make = Effect.gen(function* () {
           : thread.providerInstanceId === "claudeAgent";
         // [Atlas] A24 : le mode de la session (tag) remplace le réglage global ; par défaut on compacte
         const mode = atlasCacheMode(thread.tags);
+        // [Atlas] A24 : au-delà du seuil du compte, on compacte dès la fin de la réponse, dans tous les modes
+        const compactAfter = atlasCompactAfterTokens(current, thread.providerInstanceId);
         if (
           !claudeInstance ||
-          mode === "off" ||
+          (mode === "off" && compactAfter === null) ||
           !resolveProjectProviderInstanceEnabled(
             current,
             thread.projectId,
@@ -166,8 +169,16 @@ export const make = Effect.gen(function* () {
         }
         const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
         // [Atlas] A24 : compacter seulement au-delà de 200K de contexte ; garder chaud quelle que soit la taille
-        const window = idleCompactionWindow(records, nowMs, mode === "warm" ? 0 : 200_000);
+        const overLimit =
+          compactAfter === null ? null : idleCompactionWindow(records, nowMs, compactAfter);
+        const window =
+          overLimit ??
+          (mode === "off"
+            ? null
+            : idleCompactionWindow(records, nowMs, mode === "warm" ? 0 : 200_000));
         if (window?.runId !== run.id) return;
+        // [Atlas] A24 : un travail de fond encore en cours relancera l'agent ; on attend sa réponse
+        const afterResponse = overLimit !== null && !window.hasNativeBackgroundWork;
         // The next scheduled run would miss the cache, so compact while it is warm, unless
         // this run's own native background work is still running.
         let compactNow =
@@ -181,7 +192,7 @@ export const make = Effect.gen(function* () {
           const nextRuns = tasks.flatMap((task) => nextRunInThreadMs(task, threadId) ?? []);
           compactNow = nextRuns.length > 0 && nextRuns.every((runMs) => runMs > window.endMs);
         }
-        if (!compactNow && nowMs < window.startMs) {
+        if (!afterResponse && !compactNow && nowMs < window.startMs) {
           yield* Effect.sleep(Duration.millis(window.startMs - nowMs));
           continue;
         }
@@ -219,7 +230,7 @@ export const make = Effect.gen(function* () {
             return;
         }
         // [Atlas] A24 : garder chaud = un petit message qui relance le cache, au lieu de /compact
-        if (mode === "warm") {
+        if (mode === "warm" && overLimit === null) {
           // La nuit (00h-08h), on laisse le cache expirer ; il ne repart pas tout seul le matin.
           if (atlasWarmQuietHour(nowMs)) return;
           // Compteur de relances d'affilée, affiché à la place de la flamme

@@ -7325,7 +7325,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       name: "explicit window",
       autoCompactWindow: "150000",
       model: "claude-sonnet-4-6",
-      threshold: 117_000,
+      threshold: 150_000, // [Atlas] A24 : seuil exact, appliqué après la réponse (T3 : 117 000)
     },
     {
       name: "project settings override",

@@ -1,6 +1,6 @@
 // [Atlas] A24 : que faire d'une session Claude inactive avant la fin de son cache, choisi par session
 // et gardé dans un tag (commande thread.tag.set de T3). compact (défaut) : /compact 3 min avant la fin ;
-// off : rien ; warm : un petit message 3 min avant la fin relance le cache pour une heure.
+// off : rien (le seuil « Auto-compact after » du compte compacte quand même après une réponse) ; warm : un petit message 3 min avant la fin relance le cache pour une heure.
 
 export type AtlasCacheMode = "compact" | "off" | "warm";
 
