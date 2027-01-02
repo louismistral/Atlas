@@ -1,13 +1,15 @@
 // oxlint-disable effecttsgo/node-builtin-import -- fichiers temporaires et sources de T3.
 // [Atlas] A8 : protège le partage des sessions (filtre de l'import, fiches Desktop, raccordements).
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeZlib from "node:zlib";
 import { expect, it } from "vite-plus/test";
 import { createDesktopRecord, knownCliSessionIds } from "./desktopRecords.ts";
-import { isSkippedHead } from "./t3Born.ts";
+import { atlasSkipsTranscript, isSkippedHead, startOf } from "./t3Born.ts";
 import { atlasContinuedAt, atlasImportSettled } from "./importTweaks.ts";
-import { isLiveHome, pickProjectFolders } from "./projectFolders.ts";
+import { humanSessionFolders, isLiveHome, pickProjectFolders } from "./projectFolders.ts";
 
 it("écarte les sessions nées dans T3 et celles des scripts, garde le Desktop et le terminal", () => {
   expect(isSkippedHead('{"type":"user","entrypoint":"t3-code"}')).toBe(true);
@@ -19,7 +21,7 @@ it("écarte les sessions nées dans T3 et celles des scripts, garde le Desktop e
   expect(isSkippedHead('{"payload":{"originator":"Codex Desktop"}}')).toBe(false);
 });
 
-it("crée une fiche Desktop d'après la plus récente du compte, sans toucher aux autres", () => {
+it("crée une fiche Desktop d'après la plus récente du compte, sans toucher aux autres", async () => {
   const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "atlas-a8-"));
   const org = NodePath.join(root, "acct", "org");
   NodeFS.mkdirSync(org, { recursive: true });
@@ -47,7 +49,17 @@ it("crée une fiche Desktop d'après la plus récente du compte, sans toucher au
   expect(record.isStarred).toBeUndefined();
   expect(record.gitAnchors).toBeUndefined();
   expect(JSON.parse(NodeFS.readFileSync(model, "utf8")).cliSessionId).toBe("old");
-  expect([...knownCliSessionIds(root)].toSorted()).toEqual(["new", "old"]);
+  // Une fiche peut commencer par plus de 4 Ko d'autre chose.
+  NodeFS.writeFileSync(
+    NodePath.join(org, "local_long.json"),
+    JSON.stringify({ note: "x".repeat(9000), cliSessionId: "late" }),
+  );
+  expect([...(await knownCliSessionIds(root))].toSorted()).toEqual(["late", "new", "old"]);
+  // Une fiche qui ne se lit pas n'est pas une fiche absente : elle serait créée une deuxième fois.
+  const unreadable = NodePath.join(org, "local_unreadable.json");
+  NodeFS.mkdirSync(unreadable);
+  await expect(knownCliSessionIds(root)).rejects.toThrow();
+  NodeFS.rmdirSync(unreadable);
   expect(
     createDesktopRecord({
       sessionsRoot: root,
@@ -65,7 +77,36 @@ it("crée une fiche Desktop d'après la plus récente du compte, sans toucher au
 it("le serveur et l'import gardent les raccordements A8", () => {
   const read = (p: string) => NodeFS.readFileSync(new URL(p, import.meta.url), "utf8");
   expect(read("../../server.ts")).toContain("AtlasSessionSync.layer");
-  expect(read("../../project/AgentSessionImporter.ts")).toContain("atlasSkipsTranscript(");
+  // Dans le scanner, avant la lecture : dans l'import, chaque passage relirait des Go de sessions pour rien.
+  const scanner = read("../../project/AgentSessionScanner.ts");
+  const skip = scanner.indexOf("atlasSkipsTranscript(transcript.filePath)");
+  expect(skip).toBeGreaterThan(0);
+  expect(skip).toBeLessThan(scanner.indexOf("const snapshot = yield* readTranscript("));
+});
+
+it("reconnaît une session à son début, même compressée, et ne retient pas un début incomplet", async () => {
+  const root = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "atlas-a8-"));
+  const write = (name: string, text: string | Uint8Array) => {
+    const file = NodePath.join(root, name);
+    NodeFS.writeFileSync(file, text);
+    return file;
+  };
+  const desktop = '{"cwd":"C:\\\\p","entrypoint":"claude-desktop"}\n';
+  expect(await startOf(write("a.jsonl", desktop))).toEqual({ isSkipped: false, cwd: "C:\\p" });
+  // Compressée, elle dépasse encore le début qu'on lit.
+  const rest = NodeCrypto.randomBytes(200_000).toString("base64");
+  const codex = `{"payload":{"originator":"T3 Code","cwd":"C:\\\\p"}}\n${rest}`;
+  expect(await atlasSkipsTranscript(write("b.jsonl.zst", NodeZlib.zstdCompressSync(codex)))).toBe(
+    true,
+  );
+  const growing = write("c.jsonl", '{"type":"summary"}\n');
+  expect(await atlasSkipsTranscript(growing)).toBe(false);
+  NodeFS.appendFileSync(growing, '{"cwd":"C:\\\\p","entrypoint":"t3-code"}\n');
+  expect(await atlasSkipsTranscript(growing)).toBe(true);
+  expect(await atlasSkipsTranscript(NodePath.join(root, "absent.jsonl"))).toBe(false);
+  const { mtimeMs } = NodeFS.statSync(growing);
+  expect(await humanSessionFolders([{ path: root, depth: 0 }], mtimeMs)).toEqual(["C:\\p"]);
+  NodeFS.rmSync(root, { recursive: true, force: true });
 });
 
 it("ajoute en projet les dossiers des sessions humaines, sauf temporaires, couverts ou déjà ajoutés", () => {

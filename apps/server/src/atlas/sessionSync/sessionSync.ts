@@ -1,12 +1,13 @@
 // oxlint-disable effecttsgo/node-builtin-import -- lit les transcriptions et la correspondance des comptes.
 // [Atlas] A8 : sessions partagées avec le Desktop et l'app ChatGPT/Codex, sans les états.
-// Toutes les 3 minutes :
+// Tous les quarts d'heure (Louis ouvre rarement les autres apps) :
 //  0. chaque dossier d'une session humaine récente devient un projet T3 (voir projectFolders.ts) ;
 //  1. ce qui est né ailleurs (Desktop, app Codex, terminal) entre dans T3 par l'import de T3 lui-même,
 //     pour chaque projet de T3 (les sessions nées dans T3 sont écartées, voir t3Born.ts) ;
 //  2. chaque session Claude née dans T3 reçoit une fiche Desktop, si son compte est dans
 //     ~/.claude/atlas/desktop-comptes.json ({ "<instance T3>": "<uuid du compte Desktop>" }).
 import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as Clock from "effect/Clock";
@@ -31,6 +32,7 @@ import {
   readAdded,
   writeAdded,
 } from "./projectFolders.ts";
+import { cwdIn, readStart } from "./t3Born.ts";
 
 const home = NodeOS.homedir();
 const desktopSessionsRoot = NodePath.join(
@@ -40,7 +42,10 @@ const desktopSessionsRoot = NodePath.join(
 );
 const accountsFile = NodePath.join(home, ".claude", "atlas", "desktop-comptes.json");
 const claudeProjects = NodePath.join(home, ".claude", "projects");
-const transcriptRoots = [claudeProjects, NodePath.join(home, ".codex", "sessions")];
+const transcriptRoots = [
+  { path: claudeProjects, depth: 1 },
+  { path: NodePath.join(home, ".codex", "sessions"), depth: 3 }, // un dossier par année, mois, jour
+];
 const addedFile = NodePath.join(home, ".claude", "atlas", "projets-ajoutes.json");
 
 function readAccounts(): Record<string, string> {
@@ -51,15 +56,14 @@ function readAccounts(): Record<string, string> {
   }
 }
 
-/** La transcription d'une session Claude et son dossier de travail (premier "cwd" écrit). */
-function findTranscript(sessionId: string): { cwd: string } | null {
-  if (!NodeFS.existsSync(claudeProjects)) return null;
-  for (const dir of NodeFS.readdirSync(claudeProjects)) {
-    const file = NodePath.join(claudeProjects, dir, `${sessionId}.jsonl`);
-    if (!NodeFS.existsSync(file)) continue;
-    const head = NodeFS.readFileSync(file, "utf8").slice(0, 256 * 1024);
-    const cwd = /"cwd":"((?:[^"\\]|\\.)*)"/.exec(head)?.[1];
-    return cwd === undefined ? null : { cwd: JSON.parse(`"${cwd}"`) as string };
+/** Le dossier de travail d'une session Claude, d'après sa transcription ; null : pas encore écrite. */
+async function findCwd(sessionId: string): Promise<string | null> {
+  for (const dir of await NodeFSP.readdir(claudeProjects).catch(() => [])) {
+    const start = await readStart(
+      NodePath.join(claudeProjects, dir, `${sessionId}.jsonl`),
+      256 * 1024,
+    ).catch(() => null);
+    if (start !== null) return cwdIn(start);
   }
   return null;
 }
@@ -77,8 +81,9 @@ export const layer = Layer.effectDiscard(
     const addProjectFolders = Effect.gen(function* () {
       const snapshot = yield* projects.snapshot;
       const alreadyAdded = readAdded(addedFile);
+      const now = yield* Clock.currentTimeMillis;
       const folders = pickProjectFolders({
-        cwds: humanSessionFolders(transcriptRoots, yield* Clock.currentTimeMillis),
+        cwds: yield* Effect.promise(() => humanSessionFolders(transcriptRoots, now)),
         projectRoots: snapshot.projects.map((project) => project.workspaceRoot),
         alreadyAdded,
         home,
@@ -110,6 +115,8 @@ export const layer = Layer.effectDiscard(
       }
     });
 
+    /** Les sessions qui ont déjà leur fiche, ou pour qui il n'y a pas de modèle. */
+    const recorded = new Set<string>();
     const exportToDesktop = Effect.gen(function* () {
       const accounts = readAccounts();
       if (Object.keys(accounts).length === 0) return;
@@ -126,24 +133,31 @@ export const layer = Layer.effectDiscard(
         WHERE pt.driver = 'claudeAgent' AND instr(pt.thread_id, ':') = 0
           AND t.deleted_at IS NULL AND t.archived_at IS NULL
       `;
+      const isMissing = ({ nativeId, instance }: (typeof rows)[number]) =>
+        nativeId !== null &&
+        instance !== null &&
+        accounts[instance] !== undefined &&
+        !recorded.has(nativeId);
+      // Une fiche connue l'est pour de bon : elles ne sont relues que s'il en manque une.
+      if (!rows.some(isMissing)) return;
       const now = yield* Clock.currentTimeMillis;
-      const known = knownCliSessionIds(desktopSessionsRoot);
+      for (const id of yield* Effect.promise(() => knownCliSessionIds(desktopSessionsRoot)))
+        recorded.add(id);
       for (const row of rows) {
-        if (row.nativeId === null || known.has(row.nativeId)) continue;
-        const accountUuid = row.instance === null ? undefined : accounts[row.instance];
-        if (accountUuid === undefined) continue;
-        const transcript = findTranscript(row.nativeId);
-        if (transcript === null) continue; // pas encore de conversation écrite
+        if (!isMissing(row)) continue;
+        const cliSessionId = row.nativeId!;
+        const cwd = yield* Effect.promise(() => findCwd(cliSessionId));
+        if (cwd === null) continue; // pas encore de conversation écrite
         createDesktopRecord({
           sessionsRoot: desktopSessionsRoot,
-          accountUuid,
-          cliSessionId: row.nativeId,
-          cwd: transcript.cwd,
+          accountUuid: accounts[row.instance!]!,
+          cliSessionId,
+          cwd,
           title: row.title,
           createdAt: Date.parse(row.createdAt) || now,
           now,
         });
-        known.add(row.nativeId);
+        recorded.add(cliSessionId);
       }
     });
 
@@ -151,8 +165,8 @@ export const layer = Layer.effectDiscard(
       Effect.catchCause((cause) => Effect.logWarning("atlas session sync failed", { cause })),
     );
     yield* syncOnce.pipe(
-      Effect.delay("30 seconds"),
-      Effect.repeat(Schedule.spaced("3 minutes")),
+      Effect.delay("2 minutes"), // laisse Atlas s'ouvrir
+      Effect.repeat(Schedule.spaced("15 minutes")),
       Effect.forkScoped,
     );
 

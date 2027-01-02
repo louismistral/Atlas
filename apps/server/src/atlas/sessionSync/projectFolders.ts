@@ -3,13 +3,14 @@
 // projet chaque dossier où Louis a eu une session humaine (Desktop, app Codex, terminal) ces 30 jours.
 // Un dossier ajouté une fois est noté : si Louis supprime le projet, il ne revient pas.
 import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 
-import { isSkippedHead } from "./t3Born.ts";
+import { startOf } from "./t3Born.ts";
 
 const WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
-const HEAD_BYTES = 64 * 1024;
-const CWD = /"cwd":"((?:[^"\\]|\\.)*)"/;
+/** Node lit quatre fichiers à la fois pour tout le serveur : on lui en laisse la moitié. */
+const FILES_AT_ONCE = 2;
 
 const key = (path: string) => NodePath.resolve(path).toLowerCase();
 
@@ -17,52 +18,26 @@ const key = (path: string) => NodePath.resolve(path).toLowerCase();
 export const isLiveHome = (baseDir: string, home: string) =>
   key(baseDir) === key(NodePath.join(home, ".t3"));
 
-/** Les transcriptions récentes : Claude (~/.claude/projects/x/y.jsonl) et Codex (sessions/aaaa/mm/jj/). */
-function recentTranscripts(roots: ReadonlyArray<string>, nowMs: number): string[] {
+/** Un dossier de transcriptions, et à combien de niveaux dessous elles sont. */
+export interface TranscriptRoot {
+  readonly path: string;
+  readonly depth: number;
+}
+async function recentTranscripts(roots: ReadonlyArray<TranscriptRoot>, nowMs: number) {
   const out: string[] = [];
-  const walk = (dir: string, depth: number) => {
-    let entries: NodeFS.Dirent[];
-    try {
-      entries = NodeFS.readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    const entries = await NodeFSP.readdir(dir, { withFileTypes: true }).catch(() => []);
     for (const entry of entries) {
       const path = NodePath.join(dir, entry.name);
-      if (entry.isDirectory() && depth > 0) walk(path, depth - 1);
+      if (entry.isDirectory() && depth > 0) await walk(path, depth - 1);
       else if (entry.isFile() && entry.name.endsWith(".jsonl")) {
-        try {
-          if (nowMs - NodeFS.statSync(path).mtimeMs <= WINDOW_MS) out.push(path);
-        } catch {}
+        const stat = await NodeFSP.stat(path).catch(() => null);
+        if (stat && nowMs - stat.mtimeMs <= WINDOW_MS) out.push(path);
       }
     }
   };
-  for (const root of roots) walk(root, 3);
+  for (const { path, depth } of roots) await walk(path, depth);
   return out;
-}
-
-const cwdCache = new Map<string, string | null>();
-
-/** Le dossier de travail d'une session humaine, ou null (script, née dans T3, illisible). */
-function humanCwd(file: string): string | null {
-  const cached = cwdCache.get(file);
-  if (cached !== undefined) return cached;
-  let cwd: string | null = null;
-  try {
-    const fd = NodeFS.openSync(file, "r");
-    try {
-      const buffer = Buffer.alloc(HEAD_BYTES);
-      const head = buffer
-        .subarray(0, NodeFS.readSync(fd, buffer, 0, HEAD_BYTES, 0))
-        .toString("utf8");
-      const raw = isSkippedHead(head) ? undefined : CWD.exec(head)?.[1];
-      cwd = raw === undefined ? null : (JSON.parse(`"${raw}"`) as string);
-    } finally {
-      NodeFS.closeSync(fd);
-    }
-  } catch {}
-  cwdCache.set(file, cwd); // le début d'une transcription ne change plus
-  return cwd;
 }
 
 /** Choisit les dossiers à ajouter en projet. Pur, pour le test. */
@@ -95,8 +70,18 @@ export function pickProjectFolders(input: {
   );
 }
 
-export function humanSessionFolders(roots: ReadonlyArray<string>, nowMs: number): string[] {
-  return recentTranscripts(roots, nowMs).flatMap((file) => humanCwd(file) ?? []);
+/** Le dossier de chaque session humaine récente : ni née dans T3, ni lancée par un script. */
+export async function humanSessionFolders(roots: ReadonlyArray<TranscriptRoot>, nowMs: number) {
+  const files = await recentTranscripts(roots, nowMs);
+  const folders: string[] = [];
+  const read = async () => {
+    for (let file = files.pop(); file !== undefined; file = files.pop()) {
+      const { isSkipped, cwd } = await startOf(file);
+      if (!isSkipped && cwd !== null) folders.push(cwd);
+    }
+  };
+  await Promise.all(Array.from({ length: FILES_AT_ONCE }, read));
+  return folders;
 }
 
 export function readAdded(file: string): string[] {

@@ -5,7 +5,10 @@
 // nettoyée de ce qui est propre à une session. On ne modifie jamais une fiche existante.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
+import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+
+import { readStart } from "./t3Born.ts";
 
 const PER_SESSION =
   /^(spawn|postTurn|turnWrapUp|lastAssistant|lastTurn|latestUserFrame|lastFocused|interrupted|indexedAt|completedTurns|previousTitles|titleTurn|lineage|gitAnchors|worktree|branch|pr[A-Z]|remoteControl|steeredBy|sessionPermissionUpdates|alwaysAllowedReasons|toolSurfaceSnapshot|startedFrom|isStarred|writtenBranches|reportFindingsCard|bridgeSessionIds)/;
@@ -38,22 +41,31 @@ function activeOrgDir(sessionsRoot: string, accountUuid: string): string | null 
   return orgs[0]?.dir ?? null;
 }
 
-/** Les sessions Claude qui ont déjà une fiche, tous comptes confondus. */
-export function knownCliSessionIds(sessionsRoot: string): Set<string> {
+// L'identifiant est dans les premières lignes ; une fiche entière pèse jusqu'à plusieurs Mo.
+const START_BYTES = 4096;
+const CLI_SESSION_ID = /"cliSessionId"\s*:\s*"([^"]+)"/;
+async function cliSessionIdOf(file: string) {
+  const id = CLI_SESSION_ID.exec(await readStart(file, START_BYTES))?.[1];
+  return id ?? CLI_SESSION_ID.exec(await NodeFSP.readFile(file, "utf8"))?.[1];
+}
+
+/**
+ * Les sessions Claude qui ont déjà une fiche, tous comptes confondus. Échoue si l'une ne se laisse pas lire : prise pour
+ * absente, elle serait créée une deuxième fois.
+ */
+export async function knownCliSessionIds(sessionsRoot: string): Promise<Set<string>> {
   const known = new Set<string>();
   if (!NodeFS.existsSync(sessionsRoot)) return known;
-  for (const account of NodeFS.readdirSync(sessionsRoot)) {
-    const accountDir = NodePath.join(sessionsRoot, account);
-    if (!NodeFS.statSync(accountDir).isDirectory()) continue;
-    for (const org of NodeFS.readdirSync(accountDir)) {
-      const dir = NodePath.join(accountDir, org);
-      if (!NodeFS.statSync(dir).isDirectory()) continue;
-      for (const file of fichesOf(dir)) {
-        const id = /"cliSessionId"\s*:\s*"([^"]+)"/.exec(NodeFS.readFileSync(file, "utf8"))?.[1];
+  const foldersIn = async (dir: string) =>
+    (await NodeFSP.readdir(dir, { withFileTypes: true }))
+      .filter((entry) => entry.isDirectory())
+      .map(({ name }) => NodePath.join(dir, name));
+  for (const account of await foldersIn(sessionsRoot))
+    for (const org of await foldersIn(account))
+      for (const file of fichesOf(org)) {
+        const id = await cliSessionIdOf(file);
         if (id !== undefined) known.add(id);
       }
-    }
-  }
   return known;
 }
 

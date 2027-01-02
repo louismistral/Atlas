@@ -58,6 +58,7 @@ import {
   createTranscriptJsonSelector,
   TranscriptJsonLimitError,
 } from "./AgentSessionJson.ts";
+import { atlasSkipsTranscript } from "../atlas/sessionSync/t3Born.ts"; // [Atlas] A8
 
 const TRANSCRIPT_PREFIX_BYTES = 32 * 1024;
 
@@ -2738,6 +2739,12 @@ export const make = Effect.gen(function* () {
           const completed = completedByFile.get(
             `${candidate.providerInstanceId}\0${transcript.filePath}`,
           );
+          // [Atlas] A8 : ni les sessions nées dans T3 (doubles) ni celles d'un script, écartées avant d'être lues en entier
+          if (yield* Effect.promise(() => atlasSkipsTranscript(transcript.filePath))) {
+            const id = codexThreadId(transcript.filePath);
+            if (id) importedSessions.add(`${candidate.providerInstanceId}\0${id}`);
+            return Option.none<AgentSessionRecentThread>();
+          }
           if (completed === undefined && (transcriptsRemaining === 0 || bytesRemaining === 0)) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped", reason: "limit" });
           }
