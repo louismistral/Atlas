@@ -133,6 +133,8 @@ const BEAM = 1.75;
 const CROSS = 2.9;
 const SPIN_MS = 180_000;
 const SPIN_FRAME_MS = 44;
+/** Le petit globe avance de 0,4 pixel en ce temps : plus d'images ne se verraient pas, et il tourne toute la journée. */
+const MINI_SPIN_FRAME_MS = 100;
 const PLAY_DAYS_PER_S = 8;
 const REGROUP_MS = 260;
 const GROUP_KM = 200;
@@ -771,7 +773,7 @@ export function createEngine(
     frame = 0;
     clearTimeout(timer);
     if (size.width === 0 || signal.aborted) return;
-    const elapsed = clamp(t - lastFrame, 0, 64);
+    const elapsed = clamp(t - lastFrame, 0, isMini ? 160 : 64);
     lastFrame = t;
     opened ??= t;
     const intro = arrive(t - opened);
@@ -830,7 +832,8 @@ export function createEngine(
       camera.alt !== altGoal ||
       spikes.some(({ from }) => from !== null);
     if (isBusy) wake();
-    else if ((isTurning || wave !== null) && isShown) timer = setTimeout(wake, SPIN_FRAME_MS);
+    else if ((isTurning || wave !== null) && isShown)
+      timer = setTimeout(wake, isMini && wave === null ? MINI_SPIN_FRAME_MS : SPIN_FRAME_MS);
     else if (arrival !== null)
       timer = setTimeout(wake, Math.min(30_000, arrival.since + NEWS_MS - t + 1));
     else if (isLive) timer = setTimeout(wake, 30_000);
