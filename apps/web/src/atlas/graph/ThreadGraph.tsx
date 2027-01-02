@@ -238,16 +238,39 @@ export function ThreadGraph(
 }
 
 function Board(props: BoardProps & { readonly thread: ScopedThreadRef }) {
-  const { pane, thread, entries, selected, onOpen, onAddToChat } = props;
-  const { thread: filters, mono } = useGraphView(pane);
-  const title = useQuietThreadShell(thread)?.title;
+  const { pane, thread, entries } = props;
+  const { thread: filters } = useGraphView(pane);
   const size = useContextSize(thread);
+  const files = filesRead(entries);
+  // Calculé ici et passé en props : plus bas, chaque ligne survolée referait tout.
+  return (
+    <Rows
+      {...props}
+      hasFiles={files.size > 0}
+      layout={layoutThread(entries, files, filters)}
+      weight={weighThread(entries, files, size?.usedTokens ?? 0)}
+      max={size?.maxTokens ?? null}
+    />
+  );
+}
+
+function Rows(
+  props: BoardProps & {
+    readonly thread: ScopedThreadRef;
+    readonly hasFiles: boolean;
+    readonly layout: ReturnType<typeof layoutThread>;
+    readonly weight: ReturnType<typeof weighThread>;
+    readonly max: number | null;
+  },
+) {
+  const { pane, thread, entries, selected, onOpen, onAddToChat, layout, weight, max } = props;
+  const { mono } = useGraphView(pane);
+  const title = useQuietThreadShell(thread)?.title;
   const [hovered, setHovered] = useState<ThreadRow | null>(null);
   const [passed, setPassed] = useState(0);
   const list = useRef<HTMLDivElement>(null);
-  const files = filesRead(entries);
-  const { items, height, longest } = layoutThread(entries, files, filters);
-  const { inside, outside, used, dropped } = weighThread(entries, files, size?.usedTokens ?? 0);
+  const { items, height, longest } = layout;
+  const { inside, outside, used, dropped } = weight;
 
   useSteadyScroll(list, entries.length, height);
 
@@ -299,13 +322,13 @@ function Board(props: BoardProps & { readonly thread: ScopedThreadRef }) {
         {title ?? "Session"}
       </h2>
       {hovered ? <Hint row={hovered} /> : null}
-      {files.size === 0 ? <NothingHere>No file read yet.</NothingHere> : null}
+      {props.hasFiles ? null : <NothingHere>No file read yet.</NothingHere>}
       <ContextWheel
         inside={inside}
         outside={outside}
         used={used}
         dropped={dropped}
-        max={size?.maxTokens ?? null}
+        max={max}
         isMono={mono}
         onScroll={(deltaY) => list.current?.scrollBy({ top: deltaY })}
       />

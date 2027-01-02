@@ -1,7 +1,7 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- lecture des fichiers et surveillance du disque.
+// oxlint-disable effecttsgo/node-builtin-import -- lecture des fichiers.
 // [Atlas] A35 : les liens entre les fichiers d'un dossier. Sont lus dans les markdown : `[[chemin]]`,
 // `[texte](chemin)`, `@fichier` et les pages Notion. Entre accents graves, un chemin n'est pas un lien.
-import * as NodeFS from "node:fs";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -15,7 +15,7 @@ import {
 } from "@t3tools/contracts/atlas";
 
 import { nameNotionPages } from "./notion.ts";
-import { scanFolder, secondBrain, TECHNICAL_FOLDERS } from "./scan.ts";
+import { scanFolder, secondBrain } from "./scan.ts";
 
 const FILES_AT_ONCE = 64;
 const MAX_BYTES = 2_000_000;
@@ -100,8 +100,40 @@ export function findCitations(text: string): Citations {
   return { files, notion };
 }
 
-// Un markdown n'est relu que s'il a changé.
-const cache = new Map<string, { readonly stamp: string; readonly citations: ReadNote }>();
+// Un markdown n'est relu que s'il a changé, même d'un démarrage d'Atlas à l'autre : après celui du PC, l'antivirus
+// contrôle chaque fichier ouvert, et le second brain entier demanderait 10 à 20 s.
+type KnownNote = { readonly stamp: string; readonly citations: ReadNote };
+const cache = new Map<string, KnownNote>();
+/** Ce qui lit les notes : s'il change, ce qui était gardé ne vaut plus. */
+const READER = NodeCrypto.hash(
+  "sha1",
+  [FENCE, INLINE_CODE, WIKI_LINK, MARKDOWN_LINK, IMPORT, NOTION, NOTION_ID]
+    .map(String)
+    .concat([findCitations, notionPage, decode, graphTokens].map(String))
+    .join("\n"),
+);
+/** Lus depuis le dernier enregistrement. */
+let unsaved = 0;
+const SAVE_FROM = 50;
+let recalled: Promise<void> | undefined;
+/** À attendre avant la première lecture. `file` : là où les notes lues sont gardées. */
+export const recallNotes = (file: string) =>
+  (recalled ??= NodeFSP.readFile(file, "utf8")
+    .then((text) => {
+      const saved = JSON.parse(text) as { reader: string; notes: Array<[string, KnownNote]> };
+      if (saved.reader !== READER) return;
+      for (const [path, note] of saved.notes) if (!cache.has(path)) cache.set(path, note);
+    })
+    .catch(() => undefined));
+/** Enregistre les notes lues, s'il y en a assez de nouvelles pour que ça vaille la peine. */
+export async function keepNotes(file: string) {
+  if (unsaved < SAVE_FROM) return;
+  unsaved = 0;
+  const text = JSON.stringify({ reader: READER, notes: [...cache] });
+  await NodeFSP.writeFile(`${file}.new`, text)
+    .then(() => NodeFSP.rename(`${file}.new`, file))
+    .catch(() => undefined);
+}
 async function citationsOf(path: string): Promise<ReadNote | null> {
   try {
     const { mtimeMs, size } = await NodeFSP.stat(path);
@@ -114,6 +146,7 @@ async function citationsOf(path: string): Promise<ReadNote | null> {
     // Recopié : un bout de texte découpé garde en mémoire tout le fichier d'où il vient.
     const citations = JSON.parse(JSON.stringify(found)) as ReadNote;
     cache.set(path, { stamp, citations });
+    unsaved += 1;
     return citations;
   } catch {
     return null;
@@ -326,6 +359,11 @@ export async function readLinks(folder: string, tree: GraphFolder): Promise<Grap
       (await Promise.all(markdown.slice(start, start + FILES_AT_ONCE).map(read))).forEach(add);
   };
   await readAll(files);
+  // Les notes supprimées depuis.
+  const start = `${root}/`;
+  for (const path of cache.keys())
+    if (path.startsWith(start) && tokens[path.slice(start.length)] === undefined)
+      cache.delete(path);
   for (let step = 1; step <= STEPS_OUTSIDE; step += 1)
     await readAll([...outside].flatMap(([path, at]) => (at === step ? [path] : [])));
   const names = await nameNotionPages([...notion.keys()]);
@@ -341,29 +379,4 @@ export async function readLinks(folder: string, tree: GraphFolder): Promise<Grap
     broken,
     tokens,
   };
-}
-
-/** Appelle `onChange` une fois, dès qu'un markdown du dossier change, et s'arrête. Rend de quoi arrêter avant. */
-export function watchMarkdown(root: string, onChange: () => void) {
-  const since = Date.now();
-  let settle: NodeJS.Timeout | undefined;
-  const watcher = NodeFS.watch(root, { recursive: true }, (_event, name) => {
-    if (settle || name === null || !graphIsMarkdown(name)) return;
-    if (name.split(/[\\/]/).some((part) => TECHNICAL_FOLDERS.has(part.toLowerCase()))) return;
-    // Sous Windows, lire un fichier compte comme un changement : seule une vraie écriture est retenue.
-    NodeFS.stat(NodePath.join(root, name), (error, stat) => {
-      if (settle || (!error && Math.max(stat.mtimeMs, stat.ctimeMs) < since)) return;
-      settle = setTimeout(done, 150);
-    });
-  });
-  const stop = () => {
-    clearTimeout(settle);
-    watcher.close();
-  };
-  const done = () => {
-    stop();
-    onChange();
-  };
-  watcher.on("error", done);
-  return stop;
 }

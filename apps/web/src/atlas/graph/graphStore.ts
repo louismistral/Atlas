@@ -240,6 +240,38 @@ export const usesDates = ({ color, look }: GraphFilters) =>
 
 /** Par dossier : le numéro que le serveur a donné à la version affichée. */
 const versions = new Map<string, string>();
+/** Par dossier, du plus ancien lu au plus récent : quand il pourra se relire de lui-même. */
+const restUntil = new Map<string, number>();
+/** Un agent qui écrit sans arrêt ne fait pas relire sans arrêt : un cinquième du temps au plus, ou toutes les 10 s. */
+const restAfter = (ms: number) => Math.min(4 * ms, 10_000);
+
+/** Les dossiers que des graphes montrent. */
+const held = new Map<string, number>();
+/** Les derniers quittés restent prêts ; au-delà, ils prenaient des dizaines de Mo chacun jusqu'à la fermeture d'Atlas. */
+const KEPT_READS = 3;
+/** Garde un dossier en mémoire tant qu'un graphe le montre. Rend de quoi le lâcher. */
+export function holdGraph(root: string) {
+  held.set(root, (held.get(root) ?? 0) + 1);
+  return () => {
+    held.set(root, held.get(root)! - 1);
+    forgetOldReads();
+  };
+}
+function forgetOldReads() {
+  const { reads } = useGraphStore.getState();
+  const old = [...restUntil.keys()]
+    .filter((root) => reads[root] !== undefined && !held.get(root) && !reading.has(root))
+    .slice(0, -KEPT_READS);
+  if (old.length === 0) return;
+  const kept = { ...reads };
+  for (const root of old) {
+    delete kept[root];
+    versions.delete(root);
+    restUntil.delete(root);
+  }
+  useGraphStore.setState({ reads: kept });
+}
+
 async function readGraph(root: string) {
   const known = versions.get(root);
   let scan: GraphData | null = null;
@@ -280,13 +312,36 @@ export function loadGraph(root: string): Promise<void> {
   const readAll = async () => {
     do {
       entry.isStale = false;
+      const startedAt = Date.now();
       await readGraph(root);
+      const now = Date.now();
+      restUntil.delete(root);
+      restUntil.set(root, now + restAfter(now - startedAt));
     } while (entry.isStale);
     reading.delete(root);
+    forgetOldReads();
   };
   const entry = { isStale: false, done: Promise.resolve().then(readAll) };
   reading.set(root, entry);
   return entry.done;
+}
+
+const planned = new Map<string, Promise<void>>();
+/** Quelque chose a pu changer : relit le dossier dès qu'il s'est reposé, une fois pour toutes les demandes. */
+export function refreshGraph(root: string) {
+  const known = planned.get(root);
+  if (known) return known;
+  const wait = async () => {
+    await reading.get(root)?.done;
+    const rest = Math.max(0, (restUntil.get(root) ?? 0) - Date.now());
+    await new Promise((resolve) => setTimeout(resolve, rest));
+    planned.delete(root);
+    // Fenêtre cachée : elle relira à son retour.
+    if (held.get(root) && !document.hidden) void loadGraph(root);
+  };
+  const soon = wait();
+  planned.set(root, soon);
+  return soon;
 }
 
 /** L'arborescence en haut à gauche. */
@@ -305,7 +360,7 @@ export async function followGraph(root: string, signal: AbortSignal) {
       (response) => response.status,
       () => 0,
     );
-    if (status === 200) void loadGraph(root);
+    if (status === 200) await refreshGraph(root);
     else if (status !== 204 && !signal.aborted)
       await new Promise((resolve) => setTimeout(resolve, RETRY_MS));
   }

@@ -432,7 +432,7 @@ function ThreadFilter(props: {
   );
 }
 
-function FilterMenu(props: {
+interface FilterMenuProps {
   readonly menu: OneMenu;
   readonly view: GraphFilters["thread"];
   readonly files: ReadonlyMap<string, GraphFile>;
@@ -444,9 +444,24 @@ function FilterMenu(props: {
     readonly shown: GraphFilters["notion"];
     readonly onChange: (shown: GraphFilters["notion"]) => void;
   };
-}) {
-  const { menu, view, files, total, onChange: setFilters, notion } = props;
-  const counts = filterCounts(files.values(), view);
+}
+
+/** Compte les fichiers ici : seulement quand eux ou un filtre changent, pas à chaque clic dans le graphe. */
+function FilterMenu(props: FilterMenuProps) {
+  const { files } = props;
+  const { families, hiddenDivisions, hiddenExtensions, onlyExtensions, places } = props.view;
+  const counts = filterCounts(files.values(), {
+    families,
+    hiddenDivisions,
+    hiddenExtensions,
+    onlyExtensions,
+    places,
+  });
+  return <FilterList {...props} counts={counts} />;
+}
+
+function FilterList(props: FilterMenuProps & { readonly counts: ReturnType<typeof filterCounts> }) {
+  const { menu, view, counts, total, onChange: setFilters, notion } = props;
   // Un type sans aucun fichier ici n'encombre pas la liste.
   const families = GRAPH_FAMILIES.filter(({ id }) => counts.families.has(id));
   // Seule dans sa famille, une division dirait deux fois la même chose, sauf éteinte : il faut pouvoir la rallumer.
@@ -634,6 +649,14 @@ export const SettingValue = ({ children }: { readonly children: ReactNode }) => 
 function DisplayPopover({ pane, scan, menu }: MenuProps) {
   const view = useGraphView(pane);
   const byLinks = view.mode === "links";
+  const { families, hiddenDivisions, hiddenExtensions, onlyExtensions, places } = view;
+  const deepest = deepestLevel(scan.files, {
+    families,
+    hiddenDivisions,
+    hiddenExtensions,
+    onlyExtensions,
+    places,
+  });
   /** Les limites qu'un interrupteur a enlevées : le rallumer les remet. */
   const removed = useRef<Pick<GraphFilters, "depth" | "bundle">>(DEFAULT_GRAPH_FILTERS);
   const setLimit = (id: (typeof LIMITS)[number]["id"], value: number) => {
@@ -665,8 +688,7 @@ function DisplayPopover({ pane, scan, menu }: MenuProps) {
             ? null
             : LIMITS.map(({ id, label, hint, off }) => {
                 const { none } = GRAPH_LIMITS[id];
-                const max =
-                  id === "depth" ? deepestLevel(scan.files, view) : GRAPH_LIMITS.bundle.max;
+                const max = id === "depth" ? deepest : GRAPH_LIMITS.bundle.max;
                 const isOn = view[id] < none;
                 const value = Math.min(view[id], max);
                 return (

@@ -105,10 +105,12 @@ async function bornIn(folder: string, names: ReadonlyArray<string>) {
   return born;
 }
 
+/** `onLinked` : appelé avant d'entrer dans un dossier relié (jonction). */
 export async function scanFolder(
   root: string,
   maxEntries = MAX_ENTRIES,
   isDated = false,
+  onLinked: (path: string) => void = () => undefined,
 ): Promise<Omit<GraphScan, "links">> {
   const tree: OpenFolder = [NodePath.basename(root) || root, [], []];
   const hidden = new Set<string>();
@@ -148,6 +150,7 @@ export async function scanFolder(
         // Entre un projet et sa mémoire il n'y a rien à montrer : un seul dossier pour les deux.
         const inside = own === "projects" ? "/memory" : "";
         if (inside && !(await isFolder(path + inside))) continue;
+        if (child.isSymbolicLink()) onLinked(path + inside);
         const sub: OpenFolder = [child.name + inside, [], []];
         folder[1].push(sub);
         next.push([path + inside, sub]);

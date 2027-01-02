@@ -97,7 +97,11 @@ export function LinksCanvas({
 >) {
   const { direction } = useGraphView(props.pane);
   const placed = usePlacedGraph(props.pane, data, props.selected);
-  const edges = placed ? joinEdges(followLinks(placed.links, placed.main, direction)) : [];
+  // Lus à part : `placed` change à chaque image, ses liens non.
+  const links = placed?.links;
+  const main = placed?.main;
+  const edges =
+    links === undefined || main === undefined ? [] : joinEdges(followLinks(links, main, direction));
   if (placed === null) return null;
   return (
     <>

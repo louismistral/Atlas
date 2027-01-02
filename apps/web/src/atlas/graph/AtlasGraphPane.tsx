@@ -21,6 +21,7 @@ import {
   use,
   useEffect,
   useEffectEvent,
+  useRef,
   useState,
 } from "react";
 
@@ -81,11 +82,13 @@ import {
   GRAPH_PANEL,
   graphPanelRef,
   type GraphPane,
+  holdGraph,
   loadGraph,
   moveInGraphTrail,
   newGraphTab,
   openGraphFile,
   openInGraphPanel,
+  refreshGraph,
   updateGraphView,
   useGraphRead,
   useGraphStore,
@@ -231,8 +234,7 @@ export default function AtlasGraphPane(
           </p>
         ) : (
           <>
-            {/* Relu à l'ouverture, au retour sur la fenêtre et après chaque modification de l'agent. */}
-            <ReadFolder key={mutationId} root={folder} up={parentFolder(folder, projects)} />
+            <ReadFolder root={folder} up={parentFolder(folder, projects)} mutationId={mutationId} />
             <GraphOfFolder
               pane={{ id, folder: center }}
               up={parentFolder(center, projects)}
@@ -299,23 +301,49 @@ function useNewSessionsIn(folder: string | null) {
   }, [key, setLastUsed]);
 }
 
-function ReadFolder({ root, up }: { readonly root: string; readonly up: string | null }) {
+/** Le temps de s'ouvrir, avant de lire d'avance le dossier du dessus. */
+const AHEAD_MS = 2_000;
+/** Relit le dossier à l'ouverture, au retour sur la fenêtre, quand un markdown change et après l'agent. */
+function ReadFolder(props: {
+  readonly root: string;
+  readonly up: string | null;
+  /** Change à chaque commande ou modification de l'agent. */
+  readonly mutationId: string | null;
+}) {
+  const { root, up, mutationId } = props;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- lit le disque
   useEffect(() => {
     const read = () => loadGraph(root);
+    const readIfShown = () => {
+      if (!document.hidden) void read();
+    };
     const stop = new AbortController();
-    void followGraph(root, stop.signal);
+    const { signal } = stop;
+    const release = holdGraph(root);
+    void followGraph(root, signal);
+    let ahead: ReturnType<typeof setTimeout> | undefined;
     // Le dossier du dessus est lu d'avance : on peut remonter d'un double-clic à l'autre sans attendre.
     void read().then(() => {
-      if (up !== null && !stop.signal.aborted && !useGraphStore.getState().reads[up])
-        void loadGraph(up);
+      if (up === null || signal.aborted) return;
+      ahead = setTimeout(() => {
+        if (!useGraphStore.getState().reads[up]) void loadGraph(up);
+      }, AHEAD_MS);
     });
-    window.addEventListener("focus", read);
+    window.addEventListener("focus", read, { signal });
+    document.addEventListener("visibilitychange", readIfShown, { signal });
     return () => {
       stop.abort();
-      window.removeEventListener("focus", read);
+      clearTimeout(ahead);
+      release();
     };
   }, [root, up]);
+  const seen = useRef(mutationId);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- relit le disque après l'agent
+  useEffect(() => {
+    if (seen.current === mutationId) return;
+    seen.current = mutationId;
+    void refreshGraph(root);
+  }, [mutationId, root]);
   return null;
 }
 

@@ -120,8 +120,9 @@ export function DialCanvas({
   return <Wheel {...props} dial={placeDial(nodes, even)} />;
 }
 
-function Wheel({ dial, ...props }: Props & { readonly dial: Dial }) {
-  const { pane, data, edges, selected } = props;
+function Wheel(props: Props & { readonly dial: Dial }) {
+  // Pas de reste (`...props`) : le compilateur de React recalculerait tout, et redessinerait, à chaque rendu.
+  const { dial, pane, data, edges, selected } = props;
   const { id, folder } = pane;
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const colorsRef = useRef<HTMLDivElement>(null);

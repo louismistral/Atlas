@@ -17,10 +17,11 @@ import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ServerConfig from "../../config.ts";
 import { authenticateRawRouteWithScope } from "../../http.ts";
 import { matchesIfNoneMatch } from "../../httpConditional.ts";
 import { requestUrl } from "../../requestUrl.ts";
-import { findLinked, readLinks, watchMarkdown } from "./links.ts";
+import { findLinked, keepNotes, readLinks, recallNotes } from "./links.ts";
 import {
   findTranscript,
   followClaude,
@@ -30,6 +31,7 @@ import {
   type ThreadReads,
 } from "./reads.ts";
 import { listRoots, scanFolder } from "./scan.ts";
+import { isStillCurrent, startReading, wasReplaced, watchMarkdown } from "./watch.ts";
 
 const searchParam = Effect.fnUntraced(function* (name: string) {
   const request = yield* HttpServerRequest.HttpServerRequest;
@@ -42,27 +44,42 @@ const folderParam = Effect.fnUntraced(function* (name: string) {
 });
 const absolutePathParam = folderParam("path");
 
-const scanJson = (path: string, isDated: boolean) =>
-  scanFolder(path, undefined, isDated)
-    .then(async (scan) => {
-      const links = await readLinks(path, scan.tree);
-      return JSON.stringify({ ...scan, links } satisfies GraphScan);
-    })
-    .catch(() => null);
+async function readFolder(path: string, isDated: boolean, notes: string) {
+  const reading = startReading(path, isDated);
+  const [scan] = await Promise.all([
+    scanFolder(path, undefined, isDated, reading.enter),
+    recallNotes(notes),
+  ]);
+  const links = await readLinks(path, scan.tree);
+  void keepNotes(notes);
+  const body = JSON.stringify({ ...scan, links } satisfies GraphScan);
+  const etag = `"${NodeCrypto.hash("sha1", body)}"`;
+  // Un sous-dossier qui ne s'est pas laissé lire se retente à chaque fois.
+  if (scan.unreadable === 0)
+    reading.finish(
+      etag,
+      Object.keys(links.tokens).filter((note) => NodePath.isAbsolute(note)),
+    );
+  return { body, etag };
+}
 
 const scanRoute = HttpRouter.add(
   "GET",
   "/api/atlas/graph",
   Effect.gen(function* () {
     yield* authenticateRawRouteWithScope(AuthFilesystemReadScope);
+    const { stateDir } = yield* ServerConfig.ServerConfig;
     const path = yield* absolutePathParam;
     if (path === null) return HttpServerResponse.empty({ status: 400 });
+    // Le graphe donne la version qu'il montre : rien n'a changé, rien à renvoyer, ni même à lire.
     const known = yield* searchParam("known");
-    const dated = yield* searchParam("dated");
-    const body = yield* Effect.promise(() => scanJson(path, dated !== ""));
-    if (body === null) return HttpServerResponse.empty({ status: 404 });
-    // Le graphe donne la version qu'il montre : rien n'a changé, rien à renvoyer.
-    const etag = `"${NodeCrypto.hash("sha1", body)}"`;
+    const isDated = (yield* searchParam("dated")) !== "";
+    if (yield* Effect.promise(() => isStillCurrent(path, known, isDated)))
+      return HttpServerResponse.empty({ status: 204 });
+    const notes = NodePath.join(stateDir, "atlas-graph-notes.json");
+    const found = yield* Effect.promise(() => readFolder(path, isDated, notes).catch(() => null));
+    if (found === null) return HttpServerResponse.empty({ status: 404 });
+    const { body, etag } = found;
     return matchesIfNoneMatch(known, etag)
       ? HttpServerResponse.empty({ status: 204 })
       : HttpServerResponse.text(body, { contentType: "application/json", headers: { etag } });
@@ -90,6 +107,8 @@ const changesRoute = HttpRouter.add(
     yield* authenticateRawRouteWithScope(AuthFilesystemReadScope);
     const path = yield* absolutePathParam;
     if (path === null) return HttpServerResponse.empty({ status: 400 });
+    if (yield* Effect.promise(() => wasReplaced(path)))
+      return HttpServerResponse.empty({ status: 200 });
     const changed = yield* Effect.callback<boolean>((resume) => {
       try {
         const stop = watchMarkdown(path, () => resume(Effect.succeed(true)));
@@ -128,7 +147,8 @@ interface Followed extends ThreadReads {
 }
 /** Par conversation, les dernières regardées : reprendre au milieu ne coûte rien, relire tout prend des secondes. */
 const followed = new Map<string, Followed>();
-const MAX_FOLLOWED = 12;
+/** Une conversation suivie pèse quelques Ko ; oubliée, elle se relit en entier, jusqu'à des centaines de Mo. */
+const MAX_FOLLOWED = 60;
 let lastFollowed = 0;
 function follow(key: string, start: () => ThreadReads) {
   const known = followed.get(key);

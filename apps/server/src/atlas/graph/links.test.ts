@@ -4,10 +4,11 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
-import { expect, it } from "vite-plus/test";
-import { findCitations, findLinked, readLinks, watchMarkdown } from "./links.ts";
+import { expect, it, vi } from "vite-plus/test";
+import { findCitations, findLinked, keepNotes, readLinks } from "./links.ts";
 import { nameNotionPages } from "./notion.ts";
 import { scanFolder } from "./scan.ts";
+import { isStillCurrent, startReading, wasReplaced, watchMarkdown } from "./watch.ts";
 
 async function folderWith(files: Readonly<Record<string, string>>) {
   const root = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "atlas-links-"));
@@ -187,6 +188,107 @@ it("prévient quand un markdown est écrit, même profond", async () => {
   } finally {
     stop();
   }
+});
+
+it("une lecture reste bonne jusqu'à ce que quelque chose qu'elle montre change", async () => {
+  await using folder = await folderWith({ "a.md": "", "b/c.txt": "" });
+  await using elsewhere = await folderWith({ "cited.md": "", "products/e.txt": "" });
+  const { root } = folder;
+  const cited = NodePath.join(elsewhere.root, "cited.md");
+  const linked = NodePath.join(root, "linked");
+  await NodeFSP.symlink(NodePath.join(elsewhere.root, "products"), linked, "junction");
+  const version = '"v"';
+  const read = async () => {
+    const reading = startReading(root, false);
+    await scanFolder(root, undefined, false, reading.enter);
+    reading.finish(version, [cited]);
+  };
+  const isCurrent = () => isStillCurrent(root, version, false);
+  const expires = () => vi.waitFor(async () => expect(await isCurrent()).toBe(false), 5_000);
+  const noteChanged = Promise.withResolvers<void>();
+  const stop = watchMarkdown(root, () => undefined);
+  const stopNotes = watchMarkdown(root, noteChanged.resolve);
+  try {
+    await read();
+    expect(await isCurrent()).toBe(true);
+    // Comme la renvoie une réponse compressée.
+    expect(await isStillCurrent(root, `W/${version}`, false)).toBe(true);
+    expect(await isStillCurrent(root, version, true)).toBe(false);
+    expect(await isStillCurrent(root, "", false)).toBe(false);
+
+    await NodeFSP.writeFile(NodePath.join(root, "b", "image.png"), "");
+    await expires();
+    // Un dossier relié, puis une note citée : ce qui y change ne se voit pas depuis le dossier.
+    await read();
+    await NodeFSP.writeFile(NodePath.join(linked, "image.png"), "");
+    await expires();
+    await read();
+    await NodeFSP.writeFile(cited, "changé");
+    await expires();
+
+    // Commencée avant le changement, une lecture a pu le manquer.
+    const reading = startReading(root, false);
+    await NodeFSP.writeFile(NodePath.join(root, "a.md"), "changé");
+    await noteChanged.promise;
+    reading.finish(version, []);
+    expect(await isCurrent()).toBe(false);
+  } finally {
+    stop();
+    stopNotes();
+  }
+  // Un dossier absent ne se surveille pas : rien ne dit que sa lecture est encore bonne.
+  const absent = NodePath.join(root, "absent");
+  startReading(absent, false).finish(version, []);
+  expect(await isStillCurrent(absent, version, false)).toBe(false);
+});
+
+it("la surveillance suit le dossier qui est à cet endroit, et s'arrête quand il n'y est plus", async () => {
+  await using folder = await folderWith({ "shown/a.md": "" });
+  const shown = NodePath.join(folder.root, "shown");
+  const wait = () => {
+    const changed = Promise.withResolvers<void>();
+    return { changed: changed.promise, stop: watchMarkdown(shown, changed.resolve) };
+  };
+  const first = wait();
+  expect(await wasReplaced(shown)).toBe(false);
+  await NodeFSP.rename(shown, NodePath.join(folder.root, "old"));
+  await NodeFSP.mkdir(shown);
+  expect(await wasReplaced(shown)).toBe(true);
+  await first.changed;
+
+  // Le nouveau est bien celui qu'on écoute.
+  const second = wait();
+  await NodeFSP.writeFile(NodePath.join(shown, "b.md"), "");
+  await second.changed;
+
+  // Supprimé : Windows le redirait sans fin à une surveillance restée ouverte.
+  const third = wait();
+  await NodeFSP.rm(shown, { recursive: true });
+  await third.changed;
+  expect(wait).toThrow();
+});
+
+it("garde les notes lues d'un démarrage à l'autre, et ne relit que celles qui ont changé", async () => {
+  const notes = Object.fromEntries(Array.from({ length: 50 }, (_, n) => [`${n}.md`, "[[0.md]]"]));
+  await using folder = await folderWith({ "notes/0.md": "", ...notes });
+  const { root } = folder;
+  const saved = NodePath.join(root, "saved.json");
+  const { tree } = await scanFolder(root);
+  await readLinks(root, tree);
+  await keepNotes(saved);
+  const path = (name: string) => `${root.replaceAll("\\", "/")}/${name}`;
+  const file = JSON.parse(await NodeFSP.readFile(saved, "utf8"));
+  // Un compte impossible : s'il ressort, c'est que le fichier n'a pas été rouvert.
+  for (const [name, note] of file.notes)
+    if (name === path("1.md") || name === path("2.md")) note.citations.tokens = 777;
+  await NodeFSP.writeFile(saved, JSON.stringify(file));
+  await NodeFSP.writeFile(path("2.md"), "changé depuis");
+  vi.resetModules();
+  const restarted = await import("./links.ts");
+  await restarted.recallNotes(saved);
+  const { tokens } = await restarted.readLinks(root, tree);
+  expect(tokens["1.md"]).toBe(777);
+  expect(tokens["2.md"]).toBeLessThan(777);
 });
 
 it("compte les tokens de chaque markdown : un accent ou un signe pèse plus qu'une lettre", async () => {
