@@ -50,7 +50,20 @@ if [ "${1:-}" != "--rapide" ]; then
   if ! git diff --quiet "$base" -- apps/marketing 2>/dev/null; then
     "$vp" run --filter @t3tools/marketing typecheck >"$journal/atlas-site.log" 2>&1 || ko "types du site (journal : $journal/atlas-site.log)"
   fi
+  # Ce qu'on compile : un arbre git, modifications et fichiers nouveaux compris, écrit sans toucher à l'index.
+  contenu() {
+    local index; index=$(mktemp -u); cp "$(git rev-parse --git-path index)" "$index"
+    GIT_INDEX_FILE=$index git add -A && GIT_INDEX_FILE=$index git write-tree
+    rm -f "$index"
+  }
+  rm -f "$journal/atlas-compile"
+  avant=$(contenu)
   "$vp" run build:desktop >"$journal/atlas-build-verif.log" 2>&1 || ko "compilation (journal : $journal/atlas-build-verif.log)"
+  # Le lanceur reprend cette compilation quand `main` a le même contenu, au lieu de la refaire devant Louis. Un fichier
+  # corrigé entre-temps n'y est peut-être pas : elle ne se reprend pas.
+  if [ $echec = 0 ] && [ -n "$avant" ] && [ "$(contenu)" = "$avant" ]; then
+    echo "$avant" >"$journal/atlas-compile"
+  fi
 fi
 
 [ $echec = 0 ] && echo "Vérifications OK." || exit 1

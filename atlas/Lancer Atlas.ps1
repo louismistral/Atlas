@@ -11,10 +11,41 @@ $stamp = Join-Path $gitDir 'atlas-build-stamp'
 $log = Join-Path $gitDir 'atlas-build.log'
 . (Join-Path $PSScriptRoot 'progression.ps1') # [Atlas] A0 : temps restant approché
 
-$state = (git rev-parse HEAD) + "`n" + ((git -c core.safecrlf=false diff HEAD 2>$null) -join "`n") + "`n" + ((git ls-files --others --exclude-standard) -join "`n")
+# Rien de modifié, le cas de presque tous les lancements : `git status` le dit en 0,4 s, le détail demande 1,5 à 3 s.
+$propre = -not (git --no-optional-locks status --porcelain)
+$state = (git rev-parse HEAD) + "`n"
+if (-not $propre) { $state += (git -c core.safecrlf=false diff HEAD 2>$null) -join "`n" }
+$state += "`n"
+if (-not $propre) { $state += (git ls-files --others --exclude-standard) -join "`n" }
 $sha = [System.Security.Cryptography.SHA256]::Create()
 $key = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($state)))
 $old = if (Test-Path $stamp) { Get-Content $stamp -Raw } else { '' }
+
+# [Atlas] A0 : `verifier.sh` a souvent déjà compilé ce contenu dans un atelier. Le reprendre demande quelques secondes, le
+# recompiler deux minutes. Rend $true si c'est fait.
+function Copy-AtlasCompilation {
+  if (-not $propre) { return $false }
+  foreach ($trace in Get-ChildItem (Join-Path $gitDir 'worktrees\*\atlas-compile') -ErrorAction SilentlyContinue) {
+    $arbre = "$(Get-Content $trace -Raw)".Trim()
+    if ($arbre -notmatch '^[0-9a-f]{40,64}$') { continue }
+    # Le même contenu, à part ce qui ne se compile pas.
+    git diff --quiet $arbre HEAD -- . ':!ATLAS.md' ':!atlas' 2>$null
+    if ($LASTEXITCODE -ne 0) { continue }
+    $atelier = Split-Path (Get-Content (Join-Path $trace.DirectoryName 'gitdir') -Raw).Trim() -Parent
+    $dossiers = 'apps\server\dist', 'apps\desktop\dist-electron'
+    $sources = @($dossiers | ForEach-Object { Join-Path $atelier $_ } | Where-Object { Test-Path $_ })
+    if ($sources.Count -ne $dossiers.Count) { continue }
+    # Recompilé depuis : ce n'est plus ce qui a été vérifié.
+    if (Get-ChildItem $sources -Recurse -File | Where-Object { $_.LastWriteTime -gt $trace.LastWriteTime } | Select-Object -First 1) { continue }
+    Write-Host 'Reprise de la compilation déjà vérifiée'
+    foreach ($dossier in $dossiers) {
+      robocopy (Join-Path $atelier $dossier) $dossier /MIR /MT:16 /R:1 /W:1 /NFL /NDL /NJH /NJS /NP | Out-Null
+      if ($LASTEXITCODE -ge 8) { return $false }
+    }
+    return $true
+  }
+  $false
+}
 
 if ($old.Trim() -ne $key) {
   Add-Type -AssemblyName PresentationFramework
@@ -55,7 +86,9 @@ if ($old.Trim() -ne $key) {
     git checkout -q -- pnpm-lock.yaml
     Set-Content $lockStamp $lockKey -NoNewline
   }
-  $code = Invoke-AtlasEtape 'Compilation' "`"$vp`" run build:desktop" $log (Join-Path $gitDir 'atlas-durees-compilation') 105
+  $code = if (Copy-AtlasCompilation) { 0 } else {
+    Invoke-AtlasEtape 'Compilation' "`"$vp`" run build:desktop" $log (Join-Path $gitDir 'atlas-durees-compilation') 105
+  }
   if ($code -ne 0) {
     [System.Windows.MessageBox]::Show("La compilation d'Atlas a échoué.`nJournal : $log", 'Atlas') | Out-Null
     Start-Process notepad $log
