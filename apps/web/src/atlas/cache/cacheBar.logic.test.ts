@@ -45,3 +45,8 @@ it("ChatView affiche la barre du cache", () => {
   );
   expect(src).toContain("<AtlasCacheBar");
 });
+
+it("la barre du cache ne s'anime pas : une transition relancée chaque seconde redessine la fenêtre sans arrêt", () => {
+  const bar = NodeFS.readFileSync(new URL("./AtlasCacheBar.tsx", import.meta.url), "utf8");
+  expect(bar).not.toMatch(/transition-|animate-/);
+});

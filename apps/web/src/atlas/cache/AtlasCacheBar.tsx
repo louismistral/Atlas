@@ -40,10 +40,42 @@ function useNow(until: number | null) {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- minuteur du chrono, actif jusqu'à l'expiration du cache
   useEffect(() => {
     if (until === null || until <= Date.now()) return;
-    const timer = setInterval(() => setNow(Date.now()), 1000);
+    const timer = setInterval(() => {
+      const time = Date.now();
+      if (time >= until) clearInterval(timer);
+      setNow(time);
+    }, 1000);
     return () => clearInterval(timer);
   }, [until]);
   return now;
+}
+
+/** La barre et le chrono, à part : chaque seconde ne refait qu'eux. Une clé par expiration : l'heure repart juste. */
+function Countdown(props: { readonly expiresAt: number | null; readonly ttl: number | null }) {
+  const { expiresAt, ttl } = props;
+  const now = useNow(expiresAt);
+  const left = expiresAt === null ? null : Math.max(0, expiresAt - now);
+  const share = left === null || ttl === null ? 0 : Math.min(1, left / ttl);
+  return (
+    <>
+      {/* Positions fixes : la barre, le chrono, puis les pastilles ne bougent pas d'un tour à l'autre */}
+      <span className="relative h-1 min-w-12 flex-1 overflow-hidden rounded-full bg-muted">
+        {left !== null ? (
+          <span
+            className={cn(
+              // Pas de transition : relancée chaque seconde, elle redessinerait la fenêtre 60 fois par seconde toute la journée.
+              "absolute inset-y-0 left-0 rounded-full",
+              share > 1 / 3 ? "bg-success" : share > 1 / 12 ? "bg-warning" : "bg-error",
+            )}
+            style={{ width: `${share * 100}%` }}
+          />
+        ) : null}
+      </span>
+      <span className="w-10 shrink-0 text-right text-2xs text-muted-foreground tabular-nums">
+        {left === null ? "·" : left > 0 ? formatCountdown(left) : "cold"}
+      </span>
+    </>
+  );
 }
 
 function Pill(props: { icon: LucideIcon; value: string; label: string }) {
@@ -144,13 +176,9 @@ export function AtlasCacheBar(props: {
   const expiresAt = latest?.usage.promptCacheExpiresAt
     ? Date.parse(latest.usage.promptCacheExpiresAt)
     : null;
-  const now = useNow(expiresAt);
   if (latest === null) return null;
   const t = turnTokens(latest.usage);
   const cost = apiCostUsd(latest.model, t);
-  const ttl = latest.usage.promptCacheTtlMs ?? null;
-  const left = expiresAt === null ? null : Math.max(0, expiresAt - now);
-  const share = left === null || ttl === null ? 0 : Math.min(1, left / ttl);
   const calls = t.calls > 1 ? ` (${t.calls} calls)` : "";
   return (
     <div data-atlas="A4" className="flex h-7 items-center gap-3 px-1.5 pb-1.5">
@@ -163,21 +191,11 @@ export function AtlasCacheBar(props: {
             "linear-gradient(to top, var(--color-background) calc(100% - 3rem), transparent)",
         }}
       />
-      {/* Positions fixes : la barre, le chrono, puis les pastilles ne bougent pas d'un tour à l'autre */}
-      <span className="relative h-1 min-w-12 flex-1 overflow-hidden rounded-full bg-muted">
-        {left !== null ? (
-          <span
-            className={cn(
-              "absolute inset-y-0 left-0 rounded-full transition-[width] duration-1000 ease-linear",
-              share > 1 / 3 ? "bg-success" : share > 1 / 12 ? "bg-warning" : "bg-error",
-            )}
-            style={{ width: `${share * 100}%` }}
-          />
-        ) : null}
-      </span>
-      <span className="w-10 shrink-0 text-right text-2xs text-muted-foreground tabular-nums">
-        {left === null ? "·" : left > 0 ? formatCountdown(left) : "cold"}
-      </span>
+      <Countdown
+        key={expiresAt}
+        expiresAt={expiresAt}
+        ttl={latest.usage.promptCacheTtlMs ?? null}
+      />
       {props.threadRef ? <CacheModeButtons threadRef={props.threadRef} tags={props.tags} /> : null}
       <span className="flex shrink-0 items-center gap-1">
         <Pill icon={DatabaseIcon} value={formatTokens(t.read)} label={`Read from cache${calls}`} />
