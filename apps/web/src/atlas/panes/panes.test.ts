@@ -9,6 +9,7 @@ import {
   crossingSeparator,
   dragSeparator,
   equalRatios,
+  frontPane,
   insertAt,
   isFrontLeaf,
   leaves,
@@ -89,6 +90,21 @@ it("chaque zone garde les détails de sa session quand une autre a la main", () 
   expect(read("../../components/chat/ThreadDetailsCard.tsx")).toContain(
     "(isLaidOver && popoverOpen)",
   );
+});
+
+it("la zone quittée garde la vue active jusqu'à l'arrivée de l'adresse de l'autre", () => {
+  const thread = (threadId: string) => ({ environmentId: "e", threadId });
+  let state = splitPane(parsePanes("", T), "main", "row", { split: "s1", leaf: "b" });
+  state = setLeaf(state, "b", { thread: thread("u") });
+  // On clique dans `b` : l'adresse est encore celle de `main`.
+  expect(frontPane(state, "main", "e:t")).toBe("main");
+  expect(frontPane(state, "main", "e:u")).toBe("b");
+  // Une adresse choisie dans la barre, sans clic sur une zone : elle va dans celle qui a la main.
+  expect(frontPane(state, null, "e:t")).toBe("b");
+  expect(frontPane(state, "main", "e:autre")).toBe("b");
+  // Une zone vide n'a pas d'adresse à attendre.
+  const empty = splitPane(state, "b", "row", { split: "s2", leaf: "c" });
+  expect(frontPane(empty, "b", "e:u")).toBe("c");
 });
 
 it("borne la taille d'une zone et relit un état abîmé comme une seule zone", () => {
@@ -182,4 +198,10 @@ it("la vue des sessions passe par les zones", () => {
     "utf8",
   );
   expect(chat).toContain("<AtlasTopBarHeader");
+});
+
+it("une session à côté n'a pas de clé : un clic d'une zone à l'autre la garde au lieu de la refaire", () => {
+  const panes = NodeFS.readFileSync(new URL("./AtlasPanes.tsx", import.meta.url), "utf8");
+  const beside = /<ChatView\s+(\w+)=\{leaf\.thread\.environmentId/.exec(panes)?.[1];
+  expect(beside).toBe("environmentId");
 });

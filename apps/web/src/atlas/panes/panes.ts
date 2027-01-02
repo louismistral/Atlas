@@ -96,6 +96,20 @@ export function isFrontLeaf(state: PanesState, leaf: Pane & { readonly kind: "le
   );
   return leaf.id === (last ?? same[0]?.id);
 }
+/**
+ * La zone qui montre la vue active : celle qui a la main, sauf entre le clic et l'arrivée de son adresse (`routeKey`).
+ * Celle qu'on quitte (`left`) la garde alors, pour que l'échange se dessine en une fois au lieu de deux.
+ */
+export function frontPane(state: PanesState, left: string | null, routeKey: string | null) {
+  const all = leaves(state.root);
+  const keyOf = (id: string | null) => {
+    const leaf = all.find((other) => other.id === id);
+    return leaf === undefined ? null : contentKey(leaf);
+  };
+  const goal = keyOf(state.active);
+  const isArriving = left !== null && goal !== null && goal !== routeKey;
+  return isArriving && keyOf(left) === routeKey ? left : state.active;
+}
 /** `next`, avec sa zone active en tête des récentes. */
 export function withRecent(state: PanesState, next: PanesState): PanesState {
   const known = new Set(leaves(next.root).map(({ id }) => id));

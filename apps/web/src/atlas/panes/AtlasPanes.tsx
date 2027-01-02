@@ -13,6 +13,7 @@ import {
   Suspense,
   use,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -28,7 +29,7 @@ import { collapseExpandedComposerCursor } from "../../composer-logic";
 import { getLocalStorageItem, useLocalStorage } from "../../hooks/useLocalStorage";
 import { cn } from "../../lib/utils";
 import { useRightPanelStore } from "../../rightPanelStore";
-import { readProjects, useThreadShell } from "../../state/entities";
+import { readProjects, useQuietThreadShellSelector } from "../../state/entities";
 import { readPrimaryEnvironmentId } from "../../state/environments";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { folderToShow, pathInside, topFolder } from "../graph/graph";
@@ -55,6 +56,7 @@ import {
   type PaneContent,
   type PanesState,
   type PaneThread,
+  frontPane,
   insertAt,
   isFrontLeaf,
   parsePanes,
@@ -95,9 +97,12 @@ let seq = 0;
 const newId = () => `${Date.now().toString(36)}-${(seq += 1).toString(36)}`;
 
 type LeafPane = Extract<Pane, { kind: "leaf" }>;
+const titleOf = (shell: { readonly title: string } | null) => shell?.title;
 
 interface Ctx {
   readonly state: PanesState;
+  /** La zone qui montre la vue active ; celle de `state.active`, sauf le temps d'y arriver. */
+  readonly front: string;
   readonly save: (next: PanesState) => void;
   readonly routeThread: PaneThread | null;
   readonly routeDraft: DraftId | null;
@@ -133,6 +138,8 @@ export function AtlasPanes(props: {
   // [Atlas] A35 : où l'on écrivait en quittant une saisie. Sa vue est remplacée quand le graphe prend la main.
   const caret = useRef<{ key: string | null; value: string; at: number } | null>(null);
   const lastRoute = useRef<string | null | undefined>(undefined);
+  /** La zone qu'on vient de quitter par un clic, tant que l'adresse est encore la sienne. */
+  const [left, setLeft] = useState<string | null>(null);
   const { routeThread, routeDraft, routeGraph, routeGlobe } = props;
   const state = parsePanes(text, routeThread);
   const save = (next: PanesState) => setText(JSON.stringify(withRecent(state, next)));
@@ -163,6 +170,10 @@ export function AtlasPanes(props: {
       save(addRight(state, { globe: true }, { split: newId(), leaf: newId() }));
     else save(setLeaf(state, active.id, route));
   });
+
+  // Après l'effet, pas avant : le compilateur de React referait sinon `state`, et toutes les zones, à chaque rendu.
+  const front = frontPane(state, left, routeKey);
+  if (left !== null && contentKey(active) === routeKey) setLeft(null);
 
   // [Atlas] A35 : un graphe s'ouvre sur le dossier de la dernière session, sinon sur le dernier montré
   const folderToOpen = useFolderToOpen();
@@ -199,6 +210,7 @@ export function AtlasPanes(props: {
   const activate = (leaf: LeafPane, focus: boolean, at: number | null = null) => {
     if (leaf.id === state.active) return;
     refocus.current = focus ? { id: leaf.id, at } : null;
+    setLeft(state.active);
     save({ ...state, active: leaf.id });
     open(leaf);
   };
@@ -292,6 +304,7 @@ export function AtlasPanes(props: {
   const single = state.root.kind === "leaf";
   const ctx: Ctx = {
     state,
+    front,
     save,
     routeThread,
     routeDraft,
@@ -528,10 +541,11 @@ function useKeptSession({ thread, draft }: LeafPane, isFront: boolean) {
 function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
   const body = useRef<HTMLDivElement>(null);
   const composer = useComposerHandleContext();
-  const shell = useThreadShell(leaf.thread as ScopedThreadRef | null);
+  // Le titre seul : le reste de la session change plusieurs fois par seconde pendant une réponse.
+  const title = useQuietThreadShellSelector(leaf.thread as ScopedThreadRef | null, titleOf);
   const isBackground = use(BackgroundThreadContext);
-  const isFront = isFrontLeaf(ctx.state, leaf);
-  const isActive = leaf.id === ctx.state.active;
+  const isFront = isFrontLeaf({ ...ctx.state, active: ctx.front }, leaf);
+  const isActive = leaf.id === ctx.front;
   const { routeThread, routeDraft } = ctx;
   const showsRoute =
     isActive && (routeThread === null ? routeDraft !== null : sameThread(leaf.thread, routeThread));
@@ -545,6 +559,11 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
     if (at !== null) requestAnimationFrame(() => composer?.current?.focusAt(at));
     else body.current?.querySelector<HTMLElement>(EDITABLE)?.focus();
   });
+  // Dans une zone étroite, écrire fait glisser toute la conversation de côté.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- remet au bord la conversation d'une zone qu'on quitte
+  useLayoutEffect(() => {
+    if (!isActive) body.current?.querySelector("[data-chat-column]")?.scrollTo({ left: 0 });
+  }, [isActive]);
   const split = (dir: "row" | "col") =>
     ctx.save(splitPane(ctx.state, leaf.id, dir, { split: newId(), leaf: newId() }));
   // [Atlas] A36 : devant d'autres gens (mode normal), la zone du globe a l'air vide.
@@ -576,8 +595,9 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
     content = (
       <BackgroundThreadContext value>
         <ComposerHandleContext value={null}>
+          {/* Sans clé, à la même place que la vue active : une zone qui prend ou perd la main garde sa session telle
+              quelle. Avec une clé, chaque clic d'une zone à l'autre en refaisait deux, un quart de seconde. */}
           <ChatView
-            key={`${leaf.thread.environmentId}:${leaf.thread.threadId}`}
             environmentId={leaf.thread.environmentId as EnvironmentId}
             threadId={leaf.thread.threadId as ThreadId}
             routeKind="server"
@@ -627,7 +647,7 @@ function Leaf({ leaf, ctx }: { leaf: LeafPane; ctx: Ctx }) {
                 ? "Globe"
                 : leaf.draft !== undefined
                   ? "New session"
-                  : shell?.title}
+                  : title}
           </button>
           <button
             type="button"
